@@ -1,0 +1,137 @@
+{
+  "_comment": "Özel görseller eklediğinizde ./scripts/sync-assets.sh çalıştırın veya ilgili anahtarın enabled değerini true yapın.",
+  "assets": {
+    "bg_sky": {
+      "path": "assets/backgrounds/bg_sky.jpg",
+      "enabled": true
+    },
+    "bg_clouds": {
+      "path": "assets/backgrounds/bg_clouds.png",
+      "enabled": false
+    },
+    "bg_far_towers": {
+      "path": "assets/backgrounds/bg_far_towers.png",
+      "enabled": false
+    },
+    "platform_stone": {
+      "path": "assets/platforms/platform_stone.png",
+      "enabled": false
+    },
+    "platform_crystal": {
+      "path": "assets/platforms/platform_crystal.png",
+      "enabled": false
+    },
+    "wizard_azure": {
+      "path": "assets/wizards/wizard_azure.png",
+      "enabled": false
+    },
+    "wizard_ember": {
+      "path": "assets/wizards/wizard_ember.png",
+      "enabled": false
+    },
+    "wizard_emerald": {
+      "path": "assets/wizards/wizard_emerald.png",
+      "enabled": false
+    },
+    "wizard_amethyst": {
+      "path": "assets/wizards/wizard_amethyst.png",
+      "enabled": false
+    },
+    "block_I": {
+      "path": "assets/blocks/block_I.png",
+      "enabled": false
+    },
+    "block_O": {
+      "path": "assets/blocks/block_O.png",
+      "enabled": false
+    },
+    "block_T": {
+      "path": "assets/blocks/block_T.png",
+      "enabled": false
+    },
+    "block_S": {
+      "path": "assets/blocks/block_S.png",
+      "enabled": false
+    },
+    "block_Z": {
+      "path": "assets/blocks/block_Z.png",
+      "enabled": false
+    },
+    "block_J": {
+      "path": "assets/blocks/block_J.png",
+      "enabled": false
+    },
+    "block_L": {
+      "path": "assets/blocks/block_L.png",
+      "enabled": false
+    },
+    "block_stone": {
+      "path": "assets/blocks/block_stone.png",
+      "enabled": false
+    },
+    "block_ice": {
+      "path": "assets/blocks/block_ice.png",
+      "enabled": false
+    },
+    "spell_ivy": {
+      "path": "assets/spells/spell_ivy.png",
+      "enabled": false
+    },
+    "spell_petrify": {
+      "path": "assets/spells/spell_petrify.png",
+      "enabled": false
+    },
+    "spell_platform": {
+      "path": "assets/spells/spell_platform.png",
+      "enabled": false
+    },
+    "spell_vaporize": {
+      "path": "assets/spells/spell_vaporize.png",
+      "enabled": false
+    },
+    "spell_mini": {
+      "path": "assets/spells/spell_mini.png",
+      "enabled": false
+    },
+    "spell_giant": {
+      "path": "assets/spells/spell_giant.png",
+      "enabled": false
+    },
+    "spell_ice": {
+      "path": "assets/spells/spell_ice.png",
+      "enabled": false
+    },
+    "spell_fog": {
+      "path": "assets/spells/spell_fog.png",
+      "enabled": false
+    },
+    "spell_padlock": {
+      "path": "assets/spells/spell_padlock.png",
+      "enabled": false
+    },
+    "spell_meteor": {
+      "path": "assets/spells/spell_meteor.png",
+      "enabled": false
+    },
+    "spell_spatula": {
+      "path": "assets/spells/spell_spatula.png",
+      "enabled": false
+    },
+    "spell_magnet": {
+      "path": "assets/spells/spell_magnet.png",
+      "enabled": false
+    },
+    "spell_chrono": {
+      "path": "assets/spells/spell_chrono.png",
+      "enabled": false
+    },
+    "spell_vortex": {
+      "path": "assets/spells/spell_vortex.png",
+      "enabled": false
+    },
+    "spell_quake": {
+      "path": "assets/spells/spell_quake.png",
+      "enabled": false
+    }
+  }
+}
