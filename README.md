@@ -1,3 +1,4 @@
+[🇬🇧 English](./README.md) | [🇹🇷 Türkçe](./README.tr.md)
 # 🧙‍♂️ Arcane Towers
 
 **Arcane Towers** is a physics-based tower-building game inspired by the core mechanics of *Tricky Towers*, enhanced with an original game mode called **Crystal Balance**.
