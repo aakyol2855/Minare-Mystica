@@ -1,41 +1,82 @@
 # 🧙‍♂️ Arcane Towers
 
-**Arcane Towers**, *Tricky Towers* mekaniklerine birebir sadık kalınarak geliştirilmiş ve özgün **Kristal Terazisi** moduyla zenginleştirilmiş; **Debian ve tüm Linux dağıtımlarında** (X11 & Wayland) yüksek FPS ile çalışan ve herhangi bir web sunucusunda / GitHub Pages üzerinde doğrudan yayınlanabilen fizik tabanlı kule inşa oyunudur.
+**Arcane Towers** is a physics-based tower-building game inspired by the core mechanics of *Tricky Towers*, enhanced with an original game mode called **Crystal Balance**.
 
-## ✨ Özellikler
+Built to run at high frame rates on **Debian and all major Linux distributions** (X11 & Wayland), the game can also be deployed directly to any static web hosting service or **GitHub Pages**.
 
-- **120Hz İnterpolasyonlu Box2D (`planck`) Rijit Gövde Fiziği:**
-  - 60Hz, 120Hz, 144Hz ve 240Hz monitörlerde mikro-takılmasız alt-kare (sub-frame) hareket interpolasyonu
-  - Yarım blok (`0.5m`) ve çeyrek blok (`Shift` ile `0.25m`) hassas yatay hizalama + zemindeki girintilere göre **Birebir Hayalet İniş Silüeti (Ghost Preview)**
-  - Pahlı (chamfered) poligon çarpışma geometrisi, düşerken hafif kütleli kontrollü kaydırma ve yerleştiğinde **Kenetlenme (Interlock) Denge Bonusu**
-  - Dinamik doğu/batı rüzgar dalgaları ve kule gerilim parçacıkları
-- **Girintili-Çıkıntılı Kadim Ada Mimari Seçenekleri:**
-  - *Dişli Kale Suru*, *Basamaklı Ziggurat*, *Çukur Yuvalı Kadeh Sur*, *Yarık İkiz Burçlar*, *Rastgele Girintili Ada* ve *Klasik Tapınak*
-- **5 Zengin Oyun Modu:**
-  1. **🏁 Yarış (Race):** Düz ağırlıklı, 1-2 destek çıkıntılı zeminde bitiş çizgisine ilk ulaşan ve kulesini **3 saniye** koruyan kazanır.
-  2. **❤️ Hayatta Kalma (Survival):** 3 can hakkıyla blokları suya düşürmeden tüm blok kotasını tamamla.
-  3. **🔮 Bulmaca (Puzzle — Solo & Çok Oyunculu AI Yarışı):** 15 tam ızgara çentikli adada hem tek başına hem **Yapay Zeka / 2 Kişiye karşı** yarış! Düzenli **Büyülü Sarmaşık** desteği gelir; suya blok düşerse yanmak yerine **lazer sınırı alçalır**, lazer yerleşmiş bir bloğa belli orandan fazla değerse **o bloğu alevlerle yakıp yok ederek** kulvarı sonlandırır!
-  4. **♾️ Sonsuz Kule (Endless):** Tavan sınırı yok! Her `5m`'de büyü kutsaması, her `10m`'de `+1 Can & Temel Mührü` kazanırsın; kule yükseldikçe blok iniş hızı kademeli artar ve *İrtifa Fırtınası*, *Ayaz Cephesi*, *Ağır Çekim Dalgası* olayları tetiklenir.
-  5. **⚖️ Kristal Terazisi (4 Aşamalı Özgün Mod):** `8m` tam ızgara terazi adasında 5 canla başla, tork dengesi kur! 4 aşama boyunca **Mana**, **Güneş (Denge Kilidi)**, **Zümrüt (Sarmaşık)**, **Can (+1 ♥)** ve **×2 Kaos (Rakiplere Lanet)** kristallerini topla!
-- **☀ Aydınlık & ☾ Karanlık Büyüler + Rezerv Cep (`[C]`):**
-  - *Aydınlık (`E` / `1`):* **Büyülü Sarmaşık** (`WeldJoint`), **Taşlaştırma**, **Kristal Destek**, **Buharlaştırma**, **Mini Blok**.
-  - *Karanlık (`R` / `F` / `2`):* **Dev Blok Laneti**, **Buzul Laneti**, **Karanlık Sis**, **Döndürme Kilidi**, **Kaos Meteoru**.
-  - * Taktiksel Özellikler:* **`[C]` Rezerv Cep (Hold)**, **`[T]` Hızlı Yeniden Başlatma**, **`[F3]` Canlı FPS & 120Hz Fizik Performans Göstergesi**.
-- **Çoklu Kulvar, Akıllı Yapay Zeka & Yerel Çok Oyunculu:**
-  - Girintileri ve terazi torkunu hesaplayan 3 zorluk seviyeli Yapay Zeka (4 kulvara kadar)
-  - Aynı bilgisayarda **2 Kişilik Yerel Düello** (Bölünmüş Klavye + Linux **Gamepad / Oyun Kolu** desteği)
+## ✨ Features
+
+- **120Hz Interpolated Box2D Physics (Planck.js):**
+  - Smooth sub-frame motion interpolation for 60Hz, 120Hz, 144Hz, and 240Hz displays.
+  - Precise horizontal alignment with half-block (`0.5m`) and quarter-block (`0.25m`, using `Shift`) positioning.
+  - **Accurate Ghost Landing Preview**, matching the underlying terrain's grooves and indentations.
+  - Chamfered polygon collision geometry, controlled momentum-based sliding while falling, and an **Interlock Stability Bonus** when blocks settle into place.
+  - Dynamic east/west wind gusts and tower stress particles.
+
+- **Ancient Island Architecture with Grooved Terrain:**
+  - Gear Fortress Walls
+  - Stepped Ziggurat
+  - Recessed Goblet Fortress
+  - Split Twin Towers
+  - Randomly Grooved Island
+  - Classic Temple
+
+- **5 Diverse Game Modes:**
+
+  1. **🏁 Race:** Reach the finish line first on a mostly flat platform featuring 1–2 supporting protrusions, then keep your tower standing for **3 seconds** to claim victory.
+
+  2. **❤️ Survival:** Complete the entire block quota without dropping blocks into the water. You start with 3 lives!
+
+  3. **🔮 Puzzle — Solo & Multiplayer AI Race:** Compete across 15 fully grid-notched islands, either solo or against AI / another player. Regular **Magical Vine** support is provided. Dropping a block into the water lowers the laser boundary instead of immediately ending the game. If the laser overlaps a placed block beyond a certain threshold, that block is engulfed in flames and destroyed, ending the affected lane!
+
+  4. **♾️ Endless Tower:** No ceiling limit! Receive a magical blessing every `5m` and gain `+1 Life` and a `Basic Seal` every `10m`. As your tower grows, block falling speed gradually increases. Dynamic events such as **Altitude Storm**, **Frost Front**, and **Slow Motion Wave** can also occur.
+
+  5. **⚖️ Crystal Balance — Original 4-Stage Game Mode:** Start with 5 lives on an `8m` fully grid-notched balance island and master the art of torque-based stability! Collect different crystals across 4 stages:
+     - **Mana:** Magical energy.
+     - **Sun:** Balance Lock.
+     - **Emerald:** Magical Vine.
+     - **Heart:** Gain +1 Life.
+     - **×2 Chaos:** Cast curses on your opponents.
+
+- **☀ Light & ☾ Dark Magic + Reserve Pocket (`[C]`):**
+
+  - **Light Magic (`E` / `1`):**
+    - Magical Vine (`WeldJoint`)
+    - Petrification
+    - Crystal Support
+    - Vaporization
+    - Mini Block
+
+  - **Dark Magic (`R` / `F` / `2`):**
+    - Giant Block Curse
+    - Glacial Curse
+    - Dark Fog
+    - Rotation Lock
+    - Chaos Meteor
+
+  - **Tactical Features:**
+    - `[C]` Reserve Pocket (Hold)
+    - `[T]` Quick Restart
+    - `[F3]` Live FPS & 120Hz Physics Performance Monitor
+
+- **Multiple Lanes, Intelligent AI & Local Multiplayer:**
+  - Three AI difficulty levels capable of evaluating terrain indentations and balance torque, supporting up to 4 lanes.
+  - **2-Player Local Versus Mode** on the same computer.
+  - Split-keyboard controls and Linux gamepad/controller support.
 
 ---
 
-## 🐧 Debian & Linux Dağıtımlarında Çalıştırma (Sıfır Kurulum)
+## 🐧 Running on Debian & Linux Distributions (Zero Installation)
 
-Derlenmiş `dist/` klasörü projeye dahildir; son kullanıcıların Node.js kurmasına gerek yoktur (standart `python3` yeterlidir):
+The compiled `dist/` directory is included in the repository. End users do not need Node.js or any additional runtime installation. Standard `python3` is sufficient.
+
+Simply run:
 
 ```bash
 ./play-linux.sh
 ```
 
-Uygulama menüsüne (GNOME, KDE Plasma, XFCE, Cinnamon) masaüstü kısayolu ve ikon eklemek için:
+To add a desktop shortcut and application icon to your desktop environment (GNOME, KDE Plasma, XFCE, Cinnamon):
 
 ```bash
 ./install-desktop.sh
@@ -43,29 +84,69 @@ Uygulama menüsüne (GNOME, KDE Plasma, XFCE, Cinnamon) masaüstü kısayolu ve 
 
 ---
 
-## 🌐 Web Sitenizde veya GitHub Pages'te Yayınlama
+## 🌐 Deploying to Your Website or GitHub Pages
 
-Derleme çıktısı (`dist/`) tamamen bağımsız (static, göreli `./` yollu) üretilmiştir. `dist/` klasörünün içeriğini doğrudan sunucunuza yüklemeniz yeterlidir.
+The production build (`dist/`) is completely self-contained and uses relative `./` paths.
+
+Simply upload the contents of the `dist/` directory to your web server or publish them through GitHub Pages.
+
+No backend or web server-side application is required.
 
 ---
 
-## 🛠️ Geliştirme & Derleme Komutları
+## 🛠️ Development & Build Commands
+
+Install dependencies:
 
 ```bash
 npm install
-npm run dev     # Geliştirme sunucusu (http://127.0.0.1:5173)
-npm test        # Fizik, girintili zemin ve Kristal Terazisi birim testleri
-npm run build   # Üretim derlemesi (dist/)
+```
+
+Start the development server:
+
+```bash
+npm run dev
+```
+
+Development server: `http://127.0.0.1:5173`
+
+Run the test suite:
+
+```bash
+npm test
+```
+
+Includes unit tests for physics, grooved terrain, and the Crystal Balance game mode.
+
+Build the production version:
+
+```bash
+npm run build
+```
+
+The production-ready output will be generated in `dist/`.
+
+---
+
+## 🎨 Adding Custom Assets
+
+You can customize the game by adding your own:
+
+- Wizard characters
+- Block textures
+- Magic spell icons
+- Background illustrations
+
+For detailed instructions, see **[ASSETS_GUIDE.md](./ASSETS_GUIDE.md)**.
+
+After adding your assets, run:
+
+```bash
+./scripts/sync-assets.sh
 ```
 
 ---
 
-## 🎨 Özel Görsel Ekleme
+## 📄 License
 
-Kendi ürettiğiniz büyücü karakterlerini, blok dokularını, büyü ikonlarını veya arka plan çizimlerini oyuna eklemek için **[`ASSETS_GUIDE.md`](./ASSETS_GUIDE.md)** dosyasını inceleyin ve `./scripts/sync-assets.sh` çalıştırın.
-
----
-
-## 📄 Lisans
-
-MIT License
+This project is licensed under the **MIT License**.
