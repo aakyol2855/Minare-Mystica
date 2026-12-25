@@ -13,8 +13,8 @@ cat << EOF > "$APP_DIR/arcane-towers.desktop"
 Version=1.0
 Type=Application
 Name=Arcane Towers
-GenericName=Fizik Tabanlı Kule İnşa Oyunu
-Comment=Tricky Towers tarzı büyücü kulesi denge ve fizik oyunu
+GenericName=Kule Yapma Oyunu
+Comment=Büyücü kuleni dik, dengede tut, arkadaşlarınla yarış
 Exec="$GAME_DIR/play-linux.sh"
 Icon=$ICON_DIR/arcane-towers.svg
 Terminal=false
@@ -24,5 +24,5 @@ StartupNotify=true
 EOF
 
 chmod +x "$GAME_DIR/play-linux.sh" "$APP_DIR/arcane-towers.desktop"
-echo "✅ Masaüstü kısayolu kuruldu: $APP_DIR/arcane-towers.desktop"
-echo "Artık uygulama menünüzden 'Arcane Towers' aratarak oyunu doğrudan başlatabilirsiniz!"
+echo "Arcane Towers uygulama menüsüne eklendi."
+echo "Menüde 'Arcane Towers' aratıp açabilirsin."

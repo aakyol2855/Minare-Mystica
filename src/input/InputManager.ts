@@ -29,6 +29,7 @@ export class InputManager {
   private keysDown = new Set<string>();
   private repeatStates = new Map<string, RepeatKeyState>();
   private gamepadPrev = new Map<number, GamepadPrevState>();
+  private isCapturing: () => boolean;
   private onPauseToggle?: () => void;
   private onQuickRestart?: () => void;
   private onPerfToggle?: () => void;
@@ -38,10 +39,13 @@ export class InputManager {
   private boundBlur: () => void;
 
   constructor(callbacks?: {
+    /** False while a menu is open, so Tab/Enter/arrows keep working on buttons */
+    isCapturing?: () => boolean;
     onPauseToggle?: () => void;
     onQuickRestart?: () => void;
     onPerfToggle?: () => void;
   }) {
+    this.isCapturing = callbacks?.isCapturing ?? (() => true);
     this.onPauseToggle = callbacks?.onPauseToggle;
     this.onQuickRestart = callbacks?.onQuickRestart;
     this.onPerfToggle = callbacks?.onPerfToggle;
@@ -83,7 +87,7 @@ export class InputManager {
       'F3',
       'Numpad5',
     ];
-    if (gameKeys.includes(e.code)) {
+    if (gameKeys.includes(e.code) && this.isCapturing()) {
       e.preventDefault();
     }
 
@@ -102,6 +106,7 @@ export class InputManager {
       return;
     }
 
+    if (!this.isCapturing()) return;
     this.keysDown.add(e.code);
     this.triggerOneShotAction(e.code);
   }
@@ -168,6 +173,11 @@ export class InputManager {
     }
 
     this.pollGamepads(dt, humanLanes, castDarkCallback);
+  }
+
+  /** Drop taps made while the lanes are frozen (match countdown). */
+  discardPending(): void {
+    this.pendingOneShots.length = 0;
   }
 
   private stepRepeat(code: string, dt: number): boolean {

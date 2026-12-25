@@ -17,6 +17,7 @@ export interface MatchResult {
   puzzleIndex?: number;
   isNewEndlessRecord?: boolean;
   allLanes: LaneWorld[];
+  online: boolean;
 }
 
 export class GameController {
@@ -33,6 +34,10 @@ export class GameController {
   pvpClient: PvpClient | null = null;
   localPeerId = '';
   private snapTimer = 0;
+  /** Online: eliminations in the order the server confirmed them (identical on every screen) */
+  private confirmedOut = new Set<number>();
+  /** Seconds left of the 3-2-1 intro; lanes are frozen while it runs */
+  countdown = 0;
 
   state: 'menu' | 'playing' | 'paused' | 'ended' = 'menu';
   elapsedSeconds = 0;
@@ -47,12 +52,16 @@ export class GameController {
 
   private onMatchEnd?: (result: MatchResult) => void;
   private onPauseChange?: (paused: boolean) => void;
+  private onMatchMenu?: () => void;
+  private rng: () => number = Math.random;
 
   constructor(
     canvas: HTMLCanvasElement,
     callbacks?: {
       onMatchEnd?: (result: MatchResult) => void;
       onPauseChange?: (paused: boolean) => void;
+      /** Esc during an online match: show the menu without stopping the game */
+      onMatchMenu?: () => void;
     }
   ) {
     this.assets = new AssetManager();
@@ -60,15 +69,21 @@ export class GameController {
     this.renderer = new GameRenderer(canvas, this.assets);
     this.onMatchEnd = callbacks?.onMatchEnd;
     this.onPauseChange = callbacks?.onPauseChange;
+    this.onMatchMenu = callbacks?.onMatchMenu;
 
     this.input = new InputManager({
+      isCapturing: () => this.state === 'playing',
       onPauseToggle: () => {
-        if (this.pvpClient?.currentRoom) return; // Don't freeze real-time online match on pause
+        if (this.isOnline) {
+          // A shared match cannot be frozen for everyone
+          if (this.state === 'playing') this.onMatchMenu?.();
+          return;
+        }
         if (this.state === 'playing') this.setPaused(true);
         else if (this.state === 'paused') this.setPaused(false);
       },
       onQuickRestart: () => {
-        if (this.pvpClient?.currentRoom) return;
+        if (this.isOnline) return;
         if (this.state === 'playing' || this.state === 'paused') {
           this.onPauseChange?.(false);
           this.restartMatch();
@@ -83,9 +98,10 @@ export class GameController {
   }
 
   async init(): Promise<void> {
-    await this.assets.init();
+    const loaded = this.assets.init();
     this.lastTimestamp = performance.now();
     this.loop(this.lastTimestamp);
+    await loaded;
   }
 
   attachPvpSession(client: PvpClient | null, localPeerId = ''): void {
@@ -95,9 +111,9 @@ export class GameController {
 
   applyRemoteSnapshot(peerId: string, snap: LaneSnapshot): void {
     if (this.state !== 'playing') return;
-    const lane =
-      this.lanes.find((l) => l.player.remotePeerId === peerId) ?? this.lanes[snap.laneId];
-    if (lane && lane.player.isRemote) {
+    const lane = this.lanes[snap.laneId];
+    const owner = lane?.player.remotePeerId ?? lane?.player.ownerPeerId;
+    if (lane?.player.isRemote && owner === peerId) {
       lane.applyNetworkSnapshot(snap);
     }
   }
@@ -131,10 +147,33 @@ export class GameController {
       lane.isFinished = true;
       this.finishMatch(lane);
     } else if (kind === 'eliminated') {
-      lane.isEliminated = true;
-      lane.eliminationReason = reason || 'Elendi';
-      this.checkEliminationOutcome();
+      this.confirmElimination(lane, reason || 'Elendi');
     }
+  }
+
+  private confirmElimination(lane: LaneWorld, reason: string): void {
+    lane.isEliminated = true;
+    lane.eliminationReason = reason;
+    this.confirmedOut.add(lane.id);
+    this.checkEliminationOutcome();
+  }
+
+  /** A player disconnected mid-match: their tower (and any AI they were running) is out. */
+  handlePeerLeft(peerId: string): string | null {
+    if (this.state !== 'playing' || !this.isOnline) return null;
+    let name: string | null = null;
+    for (const lane of this.lanes) {
+      if (lane.player.remotePeerId === peerId) name = lane.player.name;
+      else if (lane.player.ownerPeerId !== peerId) continue;
+      if (!lane.isEliminated && this.state === 'playing') {
+        this.confirmElimination(lane, 'Bağlantısı koptu');
+      }
+    }
+    return name;
+  }
+
+  get isOnline(): boolean {
+    return this.pvpClient !== null;
   }
 
   startMatch(config: MatchConfig): void {
@@ -153,6 +192,10 @@ export class GameController {
           controlScheme: isMe ? ('p1_hybrid' as const) : ('remote' as const),
         };
       }
+      if (p.ownerPeerId && this.localPeerId) {
+        const mine = p.ownerPeerId === this.localPeerId;
+        return { ...p, isRemote: !mine, controlScheme: mine ? ('ai' as const) : ('remote' as const) };
+      }
       return { ...p };
     });
 
@@ -165,8 +208,18 @@ export class GameController {
     this.globalWind = 0;
     this.targetWind = 0;
     this.windWaveTimer = 10.0;
+    this.confirmedOut.clear();
+    this.countdown = this.isOnline ? 3.6 : 0;
 
     const sharedSeed = (config.sharedSeed ?? (Date.now() ^ 0x9e3779b9)) >>> 0;
+    // Wind is drawn from the shared seed so online rivals face the same gusts
+    let windSeed = sharedSeed;
+    this.rng = () => {
+      windSeed = (windSeed + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(windSeed ^ (windSeed >>> 15), windSeed | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
     const puzzleLevel =
       config.mode === 'puzzle'
         ? PUZZLE_LEVELS[config.puzzleIndex ?? 0] ?? PUZZLE_LEVELS[0]
@@ -250,7 +303,9 @@ export class GameController {
           onLaneWin: (laneId) => {
             const winner = this.lanes[laneId];
             if (this.pvpClient?.isConnected && winner && !winner.player.isRemote) {
+              // The server echoes the first win back to everyone; that echo ends the match
               this.pvpClient.sendLaneEvent(laneId, 'win', undefined, winner.puzzleScore);
+              return;
             }
             this.finishMatch(winner);
           },
@@ -258,6 +313,7 @@ export class GameController {
             const elim = this.lanes[laneId];
             if (this.pvpClient?.isConnected && elim && !elim.player.isRemote) {
               this.pvpClient.sendLaneEvent(laneId, 'eliminated', reason, elim.puzzleScore);
+              return;
             }
             this.checkEliminationOutcome();
           },
@@ -266,7 +322,11 @@ export class GameController {
 
       this.lanes.push(lane);
       if (!player.isHuman && !player.isRemote) {
-        this.ais.push(new WizardAI(lane, player.aiDifficulty ?? config.difficulty));
+        this.ais.push(
+          new WizardAI(lane, player.aiDifficulty ?? config.difficulty, (target) =>
+            this.castDark(lane, target)
+          )
+        );
       }
     });
 
@@ -300,6 +360,7 @@ export class GameController {
 
   returnToMenu(): void {
     this.state = 'menu';
+    this.countdown = 0;
     this.lanes = [];
     this.ais = [];
     this.sound.setMusicDuck(0.5);
@@ -325,12 +386,12 @@ export class GameController {
     );
     if (opponents.length === 0) {
       if (this.lanes.some((l) => l.id !== casterLane.id && !l.isFinished && !l.isEliminated)) {
-        casterLane.addPopup(0, Math.max(3, casterLane.towerTopY + 1), 'Rakipler korumada!', '#4ade80');
+        casterLane.addPopup(0, Math.max(3, casterLane.towerTopY + 1), 'Rakipler korumada', '#4ade80');
         return;
       }
       casterLane.darkSpell = null;
       casterLane.lightSpell = (casterLane.lightSpell ?? 'ivy') as LightSpellId;
-      casterLane.addPopup(0, Math.max(3, casterLane.towerTopY + 1), 'MANA DÖNÜŞÜMÜ!', '#4ade80');
+      casterLane.addPopup(0, Math.max(3, casterLane.towerTopY + 1), 'Lanet kutsamaya dönüştü', '#4ade80');
       this.sound.playSpell('light');
       return;
     }
@@ -343,9 +404,12 @@ export class GameController {
       opponents.sort((a, b) => b.settledTopY - a.settledTopY);
     }
 
-    const target = opponents[0];
-    const spell = casterLane.darkSpell;
+    this.castDark(casterLane, opponents[0]);
+  }
 
+  private castDark(casterLane: LaneWorld, target: LaneWorld): void {
+    const spell = casterLane.darkSpell;
+    if (!spell) return;
     if (target.player.isRemote && this.pvpClient?.isConnected) {
       casterLane.darkSpell = null;
       casterLane.wizardMood = 'cast';
@@ -360,7 +424,9 @@ export class GameController {
   private checkEliminationOutcome(): void {
     if (this.state !== 'playing' || !this.currentConfig) return;
     const mode = this.currentConfig.mode;
-    const alive = this.lanes.filter((l) => !l.isEliminated);
+    const alive = this.lanes.filter((l) =>
+      this.isOnline ? !this.confirmedOut.has(l.id) : !l.isEliminated
+    );
 
     if (this.lanes.length === 1) {
       if (alive.length === 0) {
@@ -400,7 +466,7 @@ export class GameController {
     }
 
     if (
-      (mode === 'survival' || mode === 'scales' || mode === 'endless') &&
+      (mode === 'survival' || mode === 'scales' || mode === 'endless' || this.isOnline) &&
       alive.length === 1
     ) {
       alive[0].isFinished = true;
@@ -413,6 +479,12 @@ export class GameController {
   private finishMatch(winner: LaneWorld | null): void {
     if (this.state === 'ended') return;
     this.state = 'ended';
+    this.countdown = 0;
+    if (this.isOnline) {
+      this.pvpClient?.notifyMatchFinished();
+      // We may have crossed the line a moment after the confirmed winner
+      for (const l of this.lanes) if (l !== winner) l.isFinished = false;
+    }
     if (winner && winner.player.isHuman && !winner.player.isRemote) {
       this.sound.playVictory();
     }
@@ -457,6 +529,7 @@ export class GameController {
       puzzleIndex: this.currentConfig?.puzzleIndex,
       isNewEndlessRecord,
       allLanes: this.lanes,
+      online: this.isOnline,
     });
   }
 
@@ -504,15 +577,15 @@ export class GameController {
 
     this.windWaveTimer -= dt;
     if (this.windWaveTimer <= 0) {
-      this.windWaveTimer = 9 + Math.random() * 7;
-      if (Math.abs(this.targetWind) > 0.2 && Math.random() < 0.45) {
+      this.windWaveTimer = 9 + this.rng() * 7;
+      if (Math.abs(this.targetWind) > 0.2 && this.rng() < 0.45) {
         this.targetWind = 0;
       } else {
-        const dir = Math.random() < 0.5 ? -1 : 1;
+        const dir = this.rng() < 0.5 ? -1 : 1;
         const mag =
           this.currentConfig.difficulty === 'hard'
-            ? 1.4 + Math.random() * 1.0
-            : 0.75 + Math.random() * 0.8;
+            ? 1.4 + this.rng() * 1.0
+            : 0.75 + this.rng() * 0.8;
         this.targetWind = dir * mag;
       }
     }
@@ -527,7 +600,13 @@ export class GameController {
     const rawDt = Math.min(0.05, Math.max(0, (timestamp - this.lastTimestamp) / 1000));
     this.lastTimestamp = timestamp;
 
-    if (this.state === 'playing') {
+    if (this.state === 'playing' && this.countdown > 0) {
+      const before = Math.ceil(this.countdown - 0.6);
+      this.countdown = Math.max(0, this.countdown - rawDt);
+      const after = Math.ceil(this.countdown - 0.6);
+      if (after < before && after >= 0) this.sound.playCountdownTick(after === 0);
+      this.input.discardPending();
+    } else if (this.state === 'playing') {
       const t0 = performance.now();
       this.elapsedSeconds += rawDt;
       this.updateWind(rawDt);
@@ -573,15 +652,16 @@ export class GameController {
         this.accumulator -= fixedDt;
         steps++;
       }
+      // Never carry a backlog into the next frame: that turns one hitch into a slow-motion stretch
+      if (this.accumulator >= fixedDt) this.accumulator %= fixedDt;
 
       // Throttled 20Hz quantized PvP snapshot broadcast for our local lane
       if (this.pvpClient?.isConnected) {
         this.snapTimer += rawDt;
         if (this.snapTimer >= 0.05) {
           this.snapTimer = 0;
-          const myLane = this.lanes.find((l) => l.player.isHuman && !l.player.isRemote);
-          if (myLane) {
-            this.pvpClient.sendSnapshot(myLane.exportNetworkSnapshot());
+          for (const lane of this.lanes) {
+            if (!lane.player.isRemote) this.pvpClient.sendSnapshot(lane.exportNetworkSnapshot());
           }
         }
       }
@@ -597,7 +677,8 @@ export class GameController {
       rawDt,
       this.state === 'menu' ? 0.35 : this.globalWind,
       alpha,
-      this.lastPhysMs
+      this.lastPhysMs,
+      this.countdown
     );
     this.rafId = requestAnimationFrame(this.loop);
   };

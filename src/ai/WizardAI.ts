@@ -14,7 +14,15 @@ export class WizardAI {
   private actionTimer = 0;
   private spellTimer = 1.2;
 
-  constructor(lane: LaneWorld, difficulty: Difficulty) {
+  /** Routes a curse to its target (over the network when the target is an online rival) */
+  private castDark: (target: LaneWorld) => void;
+
+  constructor(
+    lane: LaneWorld,
+    difficulty: Difficulty,
+    castDark: (target: LaneWorld) => void = (target) => lane.castDarkSpellOn(target)
+  ) {
+    this.castDark = castDark;
     this.lane = lane;
     this.difficulty = difficulty;
   }
@@ -33,7 +41,7 @@ export class WizardAI {
       } else if (this.lane.darkSpell) {
         const target = this.pickBestTarget(allLanes);
         if (target) {
-          this.lane.castDarkSpellOn(target);
+          this.castDark(target);
         }
       }
     }

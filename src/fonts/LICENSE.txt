@@ -1,0 +1,9 @@
+Bundled fonts (repackaged as WOFF, glyphs unmodified)
+
+Lato (Lato-Regular, Lato-Bold, Lato-Black)
+  Copyright (c) 2010-2015, Łukasz Dziedzic
+  SIL Open Font License 1.1 — https://openfontlicense.org
+
+TeX Gyre Bonum Bold (Bonum-Bold)
+  Copyright (c) 2007-2009, B. Jackowski and J. M. Nowacki (on behalf of TeX Users Groups)
+  GUST Font License — https://www.gust.org.pl/projects/e-foundry/licenses

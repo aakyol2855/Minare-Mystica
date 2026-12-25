@@ -24,40 +24,87 @@ if [[ ! -f "$GAME_DIR/dist/index.html" ]]; then
   fi
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "Hata: python3 bulunamadı (Debian/Ubuntu: sudo apt install python3)." >&2
-  exit 1
-fi
-
-# Pick an available ephemeral localhost port
-PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
-URL="http://127.0.0.1:${PORT}/index.html"
-
-# Start lightweight local HTTP server serving dist/
-python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$GAME_DIR/dist" >/dev/null 2>&1 &
-SERVER_PID=$!
+LOG="$(mktemp -t arcane-towers.XXXXXX)"
+SERVER_PID=""
+URL=""
 
 cleanup() {
-  if kill -0 "$SERVER_PID" >/dev/null 2>&1; then
+  if [[ -n "$SERVER_PID" ]]; then
     kill "$SERVER_PID" >/dev/null 2>&1 || true
   fi
+  rm -f "$LOG"
 }
 trap cleanup EXIT INT TERM
 
-# Wait briefly until server accepts connections
-for _ in {1..25}; do
-  if python3 -c "import urllib.request; urllib.request.urlopen('$URL')" >/dev/null 2>&1; then
-    break
+# Node.js 18+ (from PATH or nvm) runs the game server that friends can join
+find_node() {
+  local candidate
+  while IFS= read -r candidate; do
+    if [[ -x "$candidate" ]] &&
+      "$candidate" -e 'process.exit(+process.versions.node.split(".")[0] >= 18 ? 0 : 1)' 2>/dev/null; then
+      echo "$candidate"
+      return 0
+    fi
+  done < <(
+    command -v node || true
+    ls -1d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -rV || true
+  )
+  return 1
+}
+
+# The game is already open: show it again instead of starting a second server
+if exec 3<>/dev/tcp/127.0.0.1/8787; then
+  printf 'GET /api/info HTTP/1.0\r\nHost: 127.0.0.1:8787\r\n\r\n' >&3
+  if timeout 2 cat <&3 | grep -q '"app":"arcane-towers"'; then
+    URL="http://127.0.0.1:8787/"
   fi
-  sleep 0.05
-done
+  exec 3>&-
+fi 2>/dev/null
 
-echo "===================================================="
-echo " Arcane Towers çalışıyor: $URL"
-echo " Kapatmak için oyun penceresini kapatın veya Ctrl+C"
-echo "===================================================="
+if [[ -z "$URL" ]]; then
+  if NODE_BIN="$(find_node)"; then
+    ARCANE_DESKTOP=1 "$NODE_BIN" "$GAME_DIR/server/pvp-server.mjs" >"$LOG" 2>&1 &
+    SERVER_PID=$!
+  elif command -v python3 >/dev/null 2>&1; then
+    # Without Node.js everything except hosting a room works. A fixed port keeps saved progress.
+    python3 - "$GAME_DIR/dist" >"$LOG" 2>/dev/null <<'PY' &
+import functools, http.server, sys
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+class Server(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+for port in range(8787, 8808):
+    try:
+        server = Server(("127.0.0.1", port), handler)
+        break
+    except OSError:
+        continue
+else:
+    sys.exit(1)
+print(f"ARCANE_URL=http://127.0.0.1:{port}/", flush=True)
+server.serve_forever()
+PY
+    SERVER_PID=$!
+  else
+    echo "Hata: Node.js 18+ veya python3 gerekli (Debian/Ubuntu: sudo apt install nodejs)." >&2
+    exit 1
+  fi
 
-# Launch in standalone native-feel app window if Chromium/Chrome/Brave exists
+  for _ in {1..100}; do
+    URL="$(sed -n 's/^ARCANE_URL=//p' "$LOG" | head -n 1)"
+    [[ -n "$URL" ]] && break
+    kill -0 "$SERVER_PID" 2>/dev/null || break
+    sleep 0.05
+  done
+  if [[ -z "$URL" ]]; then
+    echo "Hata: Oyun başlatılamadı." >&2
+    cat "$LOG" >&2
+    exit 1
+  fi
+fi
+
+echo "Arcane Towers açıldı: $URL"
+
+# Open in its own window when a Chromium-based browser is installed
 PROFILE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/arcane-towers-window"
 mkdir -p "$PROFILE_DIR"
 
@@ -75,11 +122,13 @@ for BROWSER_BIN in chromium chromium-browser google-chrome google-chrome-stable 
   fi
 done
 
-# Fallback to default Linux desktop browser (Firefox / xdg-open)
+# Otherwise use the default browser
 if command -v xdg-open >/dev/null 2>&1; then
   xdg-open "$URL" >/dev/null 2>&1 || true
 elif command -v firefox >/dev/null 2>&1; then
   firefox "$URL" >/dev/null 2>&1 || true
 fi
 
-wait "$SERVER_PID"
+if [[ -n "$SERVER_PID" ]]; then
+  wait "$SERVER_PID"
+fi

@@ -493,9 +493,11 @@ export class AssetManager {
     mood: 'idle' | 'cast' | 'panic'
   ): HTMLCanvasElement {
     const c = document.createElement('canvas');
-    c.width = 160;
-    c.height = 192;
+    // 3x so the title screen can show it large without blur; drawing below stays in 160x192 units
+    c.width = 480;
+    c.height = 576;
     const ctx = c.getContext('2d')!;
+    ctx.scale(3, 3);
 
     ctx.save();
     ctx.translate(76, 166);

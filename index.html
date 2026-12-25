@@ -2,287 +2,146 @@
 <html lang="tr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>Arcane Towers — Fizik Tabanlı Büyücü Kuleleri</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Arcane Towers</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
+    <button id="btn-pause" class="pause-btn" type="button" aria-label="Duraklat" data-icon="pause" hidden></button>
 
-    <!-- Floating Quick Controls -->
-    <div id="top-controls" class="floating-controls">
-      <button id="btn-quick-restart" class="icon-btn hidden" title="Hızlı Yeniden Başlat (T)">↻</button>
-      <button id="btn-music" class="icon-btn" title="Müziği Aç/Kapat">🎵</button>
-      <button id="btn-sound" class="icon-btn" title="Ses Efektlerini Aç/Kapat">🔊</button>
-      <button id="btn-fullscreen" class="icon-btn" title="Tam Ekran">⛶</button>
-      <button id="btn-pause" class="icon-btn hidden" title="Duraklat (ESC)">⏸</button>
-    </div>
+    <!-- Title -->
+    <main class="screen title-screen" data-screen="title" hidden>
+      <div class="title-col">
+        <h1 class="logo"><span>Arcane</span><span>Towers</span></h1>
+        <nav class="title-menu">
+          <button class="btn primary big" type="button" data-go="play">Oyna</button>
+          <button class="btn big" type="button" data-go="friends">Arkadaşınla oyna</button>
+          <button class="btn big" type="button" data-go="help">Nasıl oynanır</button>
+          <button class="btn big" type="button" data-go="settings">Ayarlar</button>
+        </nav>
+      </div>
+      <div class="title-wizard" id="title-wizard" aria-hidden="true"></div>
+    </main>
 
-    <!-- Main Menu Overlay -->
-    <div id="menu-overlay" class="overlay">
-      <div class="menu-shell">
-        <header class="hero-header">
-          <div class="badge-pill">LINUX &amp; WEB • 120Hz FİZİK • 15 BÜYÜ • ONLINE/LAN PVP HAZIR</div>
-          <h1 class="game-title">ARCANE <span>TOWERS</span></h1>
-          <p class="game-subtitle">
-            Tam blok ızgara hizalama, Altın Spatula, Sarmaşık, Zaman Bükümü ve çok oyunculu büyü düelloları!
-          </p>
-        </header>
-
-        <!-- 5 Mode Tabs -->
-        <div class="mode-grid five-modes" role="tablist">
-          <button class="mode-card active" data-mode="race">
-            <div class="mode-icon">🏁</div>
-            <div class="mode-info">
-              <h3>Yarış (Race)</h3>
-              <p>Düz ağırlıklı destekli zeminde bitişe ilk ulaş, taş inmeden 3 sn kuleni koru!</p>
-            </div>
-          </button>
-
-          <button class="mode-card" data-mode="survival">
-            <div class="mode-icon">❤️</div>
-            <div class="mode-info">
-              <h3>Hayatta Kalma</h3>
-              <p>3 canla suya blok düşürmeden hedef blok sayısını eksiksiz yerleştir.</p>
-            </div>
-          </button>
-
-          <button class="mode-card" data-mode="puzzle">
-            <div class="mode-icon">🔮</div>
-            <div class="mode-info">
-              <h3>Bulmaca (Tam Blok Lazer)</h3>
-              <p>Sarmaşık desteği! Lazer tam blok boyundadır; düşen blokta -1 blok iner ve değdiğini yakar.</p>
-            </div>
-          </button>
-
-          <button class="mode-card" data-mode="endless">
-            <div class="mode-icon">♾️</div>
-            <div class="mode-info">
-              <h3>Sonsuz Kule <span class="new-tag">YENİ</span></h3>
-              <p>Her 5m'de kutsama ve temel mührü; yükseldikçe hızlanan bloklar ve fırtına olayları!</p>
-            </div>
-          </button>
-
-          <button class="mode-card special-mode span-two" data-mode="scales">
-            <div class="mode-icon">⚖️</div>
-            <div class="mode-info">
-              <h3>Kristal Terazisi <span class="new-tag">4 AŞAMALI ÖZGÜN MOD</span></h3>
-              <p>8m tam ızgara terazi adasında tork dengesi kur! 4 aşama boyunca Mana, Güneş, Zümrüt, Can ve ×2 Kaos kristallerini toplayarak rakiplerini lanetle!</p>
-            </div>
-          </button>
-        </div>
-
-        <!-- Match Settings Panel -->
-        <section id="standard-settings" class="settings-panel">
-          <div class="setting-group">
-            <label for="sel-players">Oyuncu &amp; Kulvar Düzeni</label>
-            <select id="sel-players">
-              <option value="1p_1ai">1 Oyuncu vs 1 Yapay Zeka (2 Kulvar)</option>
-              <option value="1p_3ai" selected>1 Oyuncu vs 3 Yapay Zeka (4 Kulvar Klasik)</option>
-              <option value="2p_local">2 Kişilik Yerel Düello (Aynı Bilgisayar)</option>
-              <option value="2p_2ai">2 Kişi + 2 Yapay Zeka (4 Kulvar Kaos)</option>
-              <option value="1p_solo">Tek Kişilik (Solo Rekor / Antrenman)</option>
-            </select>
+    <!-- Match setup -->
+    <main class="screen" data-screen="play" hidden>
+      <header class="bar"><button class="back" type="button" data-back data-icon="back" aria-label="Geri"></button><h2>Oyun kur</h2></header>
+      <div class="setup">
+        <div class="modes" id="mode-list"></div>
+        <section class="panel detail">
+          <h3 id="mode-name"></h3>
+          <p id="mode-desc" class="lead"></p>
+          <div id="puzzle-box" hidden>
+            <div class="row-head"><span>Ada seç</span><button id="btn-unlock-all" class="link" type="button">Hepsini aç</button></div>
+            <div id="puzzle-grid" class="puzzle-grid"></div>
           </div>
+          <div id="play-options" class="options"></div>
+          <div class="row-head"><span>Büyücün</span></div>
+          <div id="play-wizards" class="wizards"></div>
+          <button id="btn-start" class="btn primary big start" type="button">Başla</button>
+        </section>
+      </div>
+    </main>
 
-          <div class="setting-group" id="terrain-group">
-            <label for="sel-terrain">Ada &amp; Zemin Mimarisi</label>
-            <select id="sel-terrain">
-              <option value="varied" selected>Moda Uygun Dengeli Zemin (Önerilen)</option>
-              <option value="race_anchors">Düz Ağırlıklı &amp; 1-2 Destek Çıkıntılı</option>
-              <option value="classic">Tamamen Düz Klasik Tapınak (6m)</option>
-              <option value="battlements">Dişli Kale Suru (Tam Izgara Çentikli)</option>
-              <option value="steps">Basamaklı Ziggurat Tapınağı</option>
-              <option value="cradle">Çukur Yuvalı Kadeh Sur</option>
-            </select>
-          </div>
-
-          <div class="setting-group">
-            <label for="sel-difficulty">Zorluk &amp; Süre</label>
-            <select id="sel-difficulty">
-              <option value="easy">Çırak (Kolay AI • Kısa Maç)</option>
-              <option value="normal" selected>Büyücü (Dengeli AI • Standart Maç)</option>
-              <option value="hard">Başbüyücü (Usta AI • Uzun &amp; Zorlu Maç)</option>
-            </select>
-          </div>
-
-          <div class="setting-group">
-            <label for="sel-wizard">Büyücün &amp; Hava Durumu</label>
-            <div class="inline-split">
-              <select id="sel-wizard">
-                <option value="azure">Alaz Mavi (Fırtına)</option>
-                <option value="ember">Kızıl Kor (Ateş)</option>
-                <option value="emerald">Zümrüt Dal (Doğa)</option>
-                <option value="amethyst">Gölge Mor (Gece)</option>
-              </select>
-              <label class="toggle-chip" title="Dinamik Rüzgar Dalgaları">
-                <input type="checkbox" id="chk-wind" checked />
-                <span>🌬 Rüzgar</span>
-              </label>
-            </div>
+    <!-- Friends -->
+    <main class="screen" data-screen="friends" hidden>
+      <header class="bar"><button class="back" type="button" data-back data-icon="back" aria-label="Geri"></button><h2>Arkadaşınla oyna</h2></header>
+      <div class="friends">
+        <section class="panel me">
+          <label class="field"><span>Adın</span><input id="inp-name" type="text" maxlength="18" autocomplete="off" spellcheck="false" /></label>
+          <div class="field"><span>Büyücün</span><div id="friend-wizards" class="wizards"></div></div>
+        </section>
+        <section class="panel choice" id="create-panel">
+          <h3>Oda kur</h3>
+          <p id="create-text">Odayı sen aç, arkadaşlarına daveti gönder. Aynı Wi-Fi’da ya da farklı evlerde olmanız fark etmez.</p>
+          <button id="btn-create" class="btn primary" type="button">Oda kur</button>
+        </section>
+        <section class="panel choice">
+          <h3>Odaya katıl</h3>
+          <form id="join-form" class="join">
+            <input id="inp-join" type="text" autocomplete="off" spellcheck="false" placeholder="Oda kodu veya davet bağlantısı" aria-label="Oda kodu veya davet bağlantısı" />
+            <button class="btn primary" type="submit">Katıl</button>
+          </form>
+          <div id="nearby-box">
+            <div class="row-head"><span>Aynı ağdaki odalar</span></div>
+            <div id="nearby" class="nearby"></div>
           </div>
         </section>
+      </div>
+      <p id="friends-status" class="status" role="status"></p>
+    </main>
 
-        <!-- Puzzle Level Picker Panel -->
-        <section id="puzzle-settings" class="puzzle-panel hidden">
-          <div class="puzzle-header-row">
-            <span>Bulmaca Adasını Seç (Tam Blok Izgara • Solo veya Çok Oyunculu)</span>
-            <button id="btn-unlock-all" class="link-btn" type="button">Tüm Adaların Kilidini Aç</button>
-          </div>
-          <div id="puzzle-grid" class="puzzle-grid"></div>
-        </section>
+    <!-- Room -->
+    <main class="screen" data-screen="room" hidden>
+      <header class="bar">
+        <button class="back" type="button" data-back data-icon="back" aria-label="Odadan ayrıl"></button>
+        <h2>Oda</h2><strong id="room-code" class="room-code"></strong>
+        <span id="room-ping" class="ping"></span>
+      </header>
+      <div class="room">
+        <div class="room-main">
+          <div id="seats" class="seats"></div>
+          <section class="panel">
+            <div class="row-head"><span id="room-options-title">Maç ayarları</span></div>
+            <div id="room-options" class="options"></div>
+          </section>
+        </div>
+        <section class="panel invite" id="invite"></section>
+      </div>
+      <footer class="room-foot">
+        <span id="room-hint" class="status" role="status"></span>
+        <button id="btn-ready" class="btn primary big" type="button"></button>
+      </footer>
+    </main>
 
-        <!-- Primary Action Footer -->
-        <footer class="menu-footer">
-          <div class="footer-left-btns">
-            <button id="btn-help" class="secondary-btn" type="button">📖 Büyü Kitabı (15 Büyü)</button>
-            <button id="btn-pvp" class="pvp-btn" type="button">🌐 Online / LAN PvP</button>
-          </div>
-          <button id="btn-start" class="primary-btn" type="button">⚡ KULEYİ İNŞA ET!</button>
-        </footer>
+    <!-- Help -->
+    <main class="screen" data-screen="help" hidden>
+      <header class="bar">
+        <button class="back" type="button" data-back data-icon="back" aria-label="Geri"></button><h2>Nasıl oynanır</h2>
+        <div class="tabs" id="help-tabs"></div>
+      </header>
+      <section class="panel help" id="help-body"></section>
+    </main>
+
+    <!-- Settings -->
+    <main class="screen" data-screen="settings" hidden>
+      <header class="bar"><button class="back" type="button" data-back data-icon="back" aria-label="Geri"></button><h2>Ayarlar</h2></header>
+      <section class="panel settings">
+        <label class="slider"><span>Müzik</span><input id="vol-music" type="range" min="0" max="100" /></label>
+        <label class="slider"><span>Efektler</span><input id="vol-sfx" type="range" min="0" max="100" /></label>
+        <label class="switch"><span>Tam ekran</span><input id="chk-full" type="checkbox" /></label>
+        <label class="switch"><span>Kare hızını göster</span><input id="chk-perf" type="checkbox" /></label>
+      </section>
+    </main>
+
+    <!-- Pause -->
+    <div class="screen modal" data-screen="pause" hidden>
+      <div class="panel dialog">
+        <h2 id="pause-title">Duraklatıldı</h2>
+        <p id="pause-text" hidden>Çevrimiçi maç sen buradayken devam ediyor.</p>
+        <button id="btn-resume" class="btn primary" type="button">Devam et</button>
+        <button id="btn-restart" class="btn" type="button">Yeniden başlat</button>
+        <button id="btn-pause-settings" class="btn" type="button">Ayarlar</button>
+        <button id="btn-quit" class="btn" type="button">Ana menü</button>
       </div>
     </div>
 
-    <!-- Online / LAN PvP Lobby Modal -->
-    <div id="pvp-overlay" class="overlay hidden">
-      <div class="modal-card wide pvp-modal">
-        <div class="modal-top-bar">
-          <h2>🌐 ONLINE &amp; LAN PVP LOBİSİ</h2>
-          <button id="btn-close-pvp" class="icon-btn">✕</button>
-        </div>
-        <p class="modal-desc" style="margin-bottom: 12px">
-          Yerel ağda <code>./start-pvp-server.sh</code> ile veya uzak WebSocket sunucusu üzerinden sıfır gecikmeli 2-4 kişilik düello!
-        </p>
-
-        <div class="pvp-form-grid">
-          <div class="setting-group">
-            <label for="inp-pvp-url">PvP Sunucu Adresi (WS/WSS)</label>
-            <input id="inp-pvp-url" type="text" class="text-input" placeholder="ws://127.0.0.1:8787" />
-          </div>
-          <div class="setting-group">
-            <label for="inp-pvp-name">Büyücü Takma Adın</label>
-            <input id="inp-pvp-name" type="text" class="text-input" maxlength="18" value="Başbüyücü" />
-          </div>
-        </div>
-
-        <div id="pvp-connect-actions" class="pvp-action-bar">
-          <button id="btn-pvp-create" class="primary-btn" type="button">🏰 Oda Kur</button>
-          <button id="btn-pvp-quick" class="secondary-btn" type="button">⚡ Hızlı Eşleş</button>
-          <div class="join-code-group">
-            <input id="inp-room-code" type="text" class="text-input code-input" maxlength="6" placeholder="KOD" />
-            <button id="btn-pvp-join" class="secondary-btn" type="button">Katıl</button>
-          </div>
-        </div>
-
-        <div id="pvp-status-msg" class="pvp-status">Sunucuya bağlanmak için bir işlem seçin.</div>
-
-        <!-- Active Room View -->
-        <div id="pvp-room-box" class="pvp-room-box hidden">
-          <div class="room-header-strip">
-            <div>
-              <span class="room-label">ODA KODU:</span>
-              <strong id="lbl-room-code" class="room-code-badge">----</strong>
-            </div>
-            <div id="lbl-pvp-ping" class="ping-pill">Ping: -- ms</div>
-          </div>
-
-          <div id="pvp-member-list" class="scoreboard"></div>
-
-          <label class="toggle-label" style="margin: 8px 0; display: flex">
-            <input type="checkbox" id="chk-pvp-ai" checked />
-            <span>Boş kulvarları Yapay Zeka büyücülerle doldur (4 Kulvar)</span>
-          </label>
-
-          <div class="modal-actions">
-            <button id="btn-pvp-start" class="primary-btn" type="button">⚡ PVP MAÇINI BAŞLAT!</button>
-            <button id="btn-pvp-leave" class="secondary-btn" type="button">Odadan Ayrıl</button>
-          </div>
+    <!-- Result -->
+    <div class="screen modal" data-screen="end" hidden>
+      <div class="panel dialog wide">
+        <h2 id="end-title"></h2>
+        <p id="end-subtitle"></p>
+        <ol id="end-board" class="board"></ol>
+        <div class="dialog-row">
+          <button id="btn-next" class="btn primary" type="button">Sonraki ada</button>
+          <button id="btn-again" class="btn primary" type="button"></button>
+          <button id="btn-end-menu" class="btn" type="button"></button>
         </div>
       </div>
     </div>
 
-    <!-- Pause Modal -->
-    <div id="pause-overlay" class="overlay hidden">
-      <div class="modal-card">
-        <h2>OYUN DURAKLATILDI</h2>
-        <p class="modal-desc">Kulelerin dengesi seni bekliyor.</p>
-        <div class="modal-actions">
-          <button id="btn-resume" class="primary-btn">▶ Devam Et</button>
-          <button id="btn-pause-restart" class="secondary-btn">↻ Yeniden Başlat (T)</button>
-          <button id="btn-pause-menu" class="secondary-btn">🏠 Ana Menü</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Match End Modal -->
-    <div id="end-overlay" class="overlay hidden">
-      <div class="modal-card wide">
-        <div id="end-badge" class="badge-pill">MAÇ SONUCU</div>
-        <h2 id="end-title">ZAFER!</h2>
-        <p id="end-subtitle" class="modal-desc"></p>
-        <div id="end-scoreboard" class="scoreboard"></div>
-        <div class="modal-actions">
-          <button id="btn-next-puzzle" class="primary-btn hidden">⏭ Sonraki Ada</button>
-          <button id="btn-rematch" class="primary-btn">↻ Tekrar Oyna</button>
-          <button id="btn-end-menu" class="secondary-btn">🏠 Ana Menü</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Help / Spellbook Modal -->
-    <div id="help-overlay" class="overlay hidden">
-      <div class="modal-card extra-wide">
-        <div class="modal-top-bar">
-          <h2>📖 BÜYÜ KİTABI (15 YETENEK), MODLAR &amp; KONTROLLER</h2>
-          <button id="btn-close-help" class="icon-btn">✕</button>
-        </div>
-
-        <div class="help-columns">
-          <div class="help-box">
-            <h3>🎮 Kontroller (Klavye &amp; Gamepad)</h3>
-            <ul class="key-list">
-              <li><kbd>A</kbd>/<kbd>D</kbd> veya <kbd>←</kbd>/<kbd>→</kbd> : Yarım blok (0.5m) tam ızgara kaydırma</li>
-              <li><kbd>Shift</kbd> + Yön : Çeyrek blok (0.25m) mikro hizalama</li>
-              <li>⚡ <strong>Arcane Dash:</strong> Yöne <strong>çift dokun</strong> veya <kbd>V</kbd> (+yön) : Blok o yöndeki ilk çıkıntıya/bloğa <strong>tam yaslanana kadar</strong> anında kayar (maks. 4m) • Gamepad: <kbd>L3</kbd>/<kbd>R3</kbd></li>
-              <li><kbd>W</kbd>/<kbd>↑</kbd>/<kbd>Space</kbd> : Saat yönü 90° • <kbd>Q</kbd>/<kbd>Z</kbd> : Ters yön 90°</li>
-              <li><kbd>S</kbd> / <kbd>↓</kbd> : Hızlı indirme • <kbd>C</kbd>/<kbd>Tab</kbd> : <strong>Rezerv Cep (Hold)</strong></li>
-              <li><kbd>E</kbd> / <kbd>1</kbd> : <strong>Aydınlık Büyü</strong> • <kbd>R</kbd>/<kbd>F</kbd>/<kbd>2</kbd> : <strong>Karanlık Büyü</strong></li>
-              <li><kbd>T</kbd> : Hızlı Yeniden Başlat • <kbd>F3</kbd> : Canlı FPS &amp; 120Hz Fizik Barı</li>
-              <li><strong>2. Oyuncu:</strong> Oklar, <kbd>.</kbd> Ters döndür, <kbd>L</kbd> Cep, <kbd>Enter</kbd> Aydınlık, <kbd>Sağ Shift</kbd> Karanlık, <kbd>Num5</kbd>/<kbd>,</kbd> Dash</li>
-            </ul>
-
-            <h3 style="margin-top: 12px">🔮 Mod Kuralları &amp; Online PvP</h3>
-            <ul class="key-list">
-              <li><strong>Yarış &amp; Son Umut:</strong> Bitişte sayaç işlerken yukarıdan taş inmez! Yıkılıp ≥4m geriye düşen aktif oyuncuya kalkanlı <em>Son Umut</em> desteği gelir.</li>
-              <li><strong>Bulmaca:</strong> Lazer tam blok boyundadır; suya düşen her blokta <strong>tam 1 blok aşağı iner</strong> ve değdiği bloğu alevle yakar!</li>
-              <li><strong>Online/LAN PvP:</strong> <code>./start-pvp-server.sh</code> başlatıp 20Hz kuantize senkronizasyonla sıfır gecikmeli oynayabilirsiniz.</li>
-            </ul>
-          </div>
-
-          <div class="help-box">
-            <h3>☀ 8 Aydınlık Yetenek (Savunma &amp; Ustalık)</h3>
-            <ul class="spell-list">
-              <li><span class="dot light"></span><strong>Büyülü Sarmaşık:</strong> Blokları çiçekli sarmaşıklarla birbirine kaynatır.</li>
-              <li><span class="dot light"></span><strong>Altın Spatula (YENİ):</strong> Eğik duran son bloğu alttan kavrayıp dümdüz hizalar!</li>
-              <li><span class="dot light"></span><strong>Manyetik Çekirdek (YENİ):</strong> 10sn boyunca kayan blokları kule merkezine çeker!</li>
-              <li><span class="dot light"></span><strong>Zaman Bükümü (YENİ):</strong> 9sn zamanı yavaşlatır, rüzgarı ve sallantıyı keser!</li>
-              <li><span class="dot light"></span><strong>Taşlaştırma:</strong> Bloğu ağır, kaymaz antik granite çevirir.</li>
-              <li><span class="dot light"></span><strong>Kristal Destek:</strong> Yanlara 2m kristal köprü açar (Terazide mili kilitler).</li>
-              <li><span class="dot light"></span><strong>Yıldırım Buharı:</strong> Asadan çakan yıldırımla lanetli/hatalı bloğu yok eder.</li>
-              <li><span class="dot light"></span><strong>Mini Blok:</strong> Dar çentikleri doldurmak için kompakt blok verir.</li>
-            </ul>
-
-            <h3 style="margin-top: 10px">☾ 7 Karanlık Lanet (Sabotaj)</h3>
-            <ul class="spell-list">
-              <li><span class="dot dark"></span><strong>Ayna Girdabı (YENİ):</strong> 7.5sn rakibin sağ/sol yön kontrollerini ters çevirir!</li>
-              <li><span class="dot dark"></span><strong>Sismik Sarsıntı (YENİ):</strong> Rakibin adasını deprem dalgasıyla sarsar!</li>
-              <li><span class="dot dark"></span><strong>Dev Blok • Buzul • Karanlık Sis • Döndürme Kilidi • Kaos Meteoru</strong></li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </div>
-
+    <div id="toasts" class="toasts" role="status"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

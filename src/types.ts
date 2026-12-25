@@ -148,6 +148,8 @@ export interface PlayerSlotConfig {
   /** True when this lane is controlled over network by a remote PvP player */
   isRemote?: boolean;
   remotePeerId?: string;
+  /** Online AI lanes: peer whose computer simulates this tower (everyone else mirrors it) */
+  ownerPeerId?: string;
   controlScheme: 'p1_hybrid' | 'p1_wasd' | 'p2_arrows' | 'ai' | 'remote';
   gamepadIndex?: number;
   wizardId: WizardCharacterId;

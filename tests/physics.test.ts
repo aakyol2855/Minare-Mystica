@@ -485,4 +485,56 @@ console.log('8. Testing new signature spells (Spatula, Magnet, Chrono, Vortex, Q
   );
 }
 
+console.log('Touchdown, buffered input and rotation kick...');
+{
+  const newLane = () =>
+    new LaneWorld(0, dummyHuman, 'race', 42, {
+      terrain: 'classic',
+      raceTargetHeight: 60,
+      survivalQuota: 50,
+    });
+  const waitPiece = (l: LaneWorld) => {
+    for (let i = 0; i < 600 && !l.activePiece; i++) l.step(PHYSICS.FIXED_DT);
+    assert(l.activePiece !== null, 'A piece must spawn');
+    return l.activePiece!;
+  };
+
+  // A fast drop must not hit the tower at full speed
+  const lane = newLane();
+  const first = waitPiece(lane);
+  lane.targetX = 0;
+  for (let i = 0; i < 2000 && lane.activePiece === first; i++) lane.step(PHYSICS.FIXED_DT);
+  const second = waitPiece(lane);
+  lane.targetX = 0;
+  let peak = 0;
+  for (let i = 0; i < 2000 && lane.activePiece === second; i++) {
+    lane.setFastDrop(true);
+    lane.step(PHYSICS.FIXED_DT);
+    peak = Math.max(peak, first.body.getLinearVelocity().length());
+  }
+  assert(lane.activePiece !== second, 'The fast-dropped piece must land');
+  assert(peak < 1.5, `Fast drop must not launch the brick below (peak ${peak.toFixed(2)} m/s)`);
+
+  // Taps between two pieces carry over to the next piece
+  assert(lane.activePiece === null, 'There must be a gap between pieces');
+  lane.moveHorizontal(1);
+  lane.rotate(1);
+  const third = waitPiece(lane);
+  assert(lane.targetX === 0.5, `Buffered move must apply (targetX ${lane.targetX})`);
+  if (third.modifier !== 'no_rotate') {
+    assert(lane.rotationQuarter === 1, 'Buffered rotation must apply');
+  }
+
+  // Turning a vertical bar flush against a wall slides it to a free column
+  const kick = newLane();
+  waitPiece(kick);
+  const internals = kick as unknown as {
+    pieceOverlapsAt: (p: unknown, x: number, y: number, a: number) => boolean;
+  };
+  internals.pieceOverlapsAt = (_p, x) => x < 0.5;
+  kick.targetX = 0;
+  kick.rotate(1);
+  assert(kick.targetX === 0.5, 'Rotation must kick to the nearest free column');
+}
+
 console.log('✅ ALL V4 INTEGER-GRID, PUZZLE LASER-BURN, ENDLESS & EXTENDED SCALES TESTS PASSED!');

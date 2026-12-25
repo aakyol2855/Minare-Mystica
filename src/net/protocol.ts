@@ -57,6 +57,8 @@ export interface LaneSnapshot {
   finishTimerQ: number;
   targetXQ: number;
   targetAngQ: number;
+  /** Uncollected crystals (Scales mode only): [id, x*100, y*100, kindIdx] */
+  gems?: Array<[number, number, number, number]>;
   bricks: PackedBrick[];
 }
 
@@ -77,6 +79,7 @@ export interface RoomStatePayload {
   puzzleIndex: number;
   windEnabled: boolean;
   fillAi: boolean;
+  inMatch: boolean;
   members: RoomMemberInfo[];
 }
 
@@ -87,6 +90,8 @@ export type ClientToServerMessage =
   | { type: 'quick_match'; name: string; wizardId: WizardCharacterId }
   | { type: 'leave_room' }
   | { type: 'set_ready'; ready: boolean }
+  | { type: 'set_wizard'; wizardId: WizardCharacterId }
+  | { type: 'match_finished' }
   | {
       type: 'update_room_settings';
       mode: GameMode;

@@ -14,13 +14,15 @@ const MUSIC_CANDIDATES: Array<{ path: string; mime: string }> = [
 const MUSIC_FILE_VOLUME = 0.55;
 const MUSIC_SYNTH_VOLUME = 0.22;
 const MUSIC_PREF_KEY = 'arcane_towers_music_enabled';
+const SFX_PREF_KEY = 'arcane_towers_sfx_volume';
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
-  private muted = false;
+  private musicVol = 1;
+  private sfxVol = 1;
   private musicEnabled = true;
   private musicTimer: number | null = null;
   private musicStep = 0;
@@ -33,12 +35,9 @@ export class SoundEngine {
   private duckLevel = 1;
 
   constructor() {
-    try {
-      const saved = localStorage.getItem(MUSIC_PREF_KEY);
-      if (saved === '0') this.musicEnabled = false;
-    } catch {
-      // ignore
-    }
+    this.musicVol = this.loadPref(MUSIC_PREF_KEY);
+    this.sfxVol = this.loadPref(SFX_PREF_KEY);
+    this.musicEnabled = this.musicVol > 0;
   }
 
   unlock(): void {
@@ -52,7 +51,7 @@ export class SoundEngine {
       this.masterGain.connect(this.ctx.destination);
 
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = 0.85;
+      this.sfxGain.gain.value = 0.85 * this.sfxVol;
       this.sfxGain.connect(this.masterGain);
 
       this.musicGain = this.ctx.createGain();
@@ -93,7 +92,7 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     this.musicGain.gain.cancelScheduledValues(now);
     this.musicGain.gain.setValueAtTime(this.musicGain.gain.value, now);
-    this.musicGain.gain.linearRampToValueAtTime(base * this.duckLevel, now + rampSeconds);
+    this.musicGain.gain.linearRampToValueAtTime(base * this.duckLevel * this.musicVol, now + rampSeconds);
   }
 
   private probeMusicFile(): void {
@@ -174,7 +173,7 @@ export class SoundEngine {
     const bass = [146.83, 146.83, 174.61, 196.0];
 
     this.musicTimer = window.setInterval(() => {
-      if (!this.ctx || !this.musicGain || this.muted || !this.musicEnabled) return;
+      if (!this.ctx || !this.musicGain || !this.musicEnabled) return;
       if (this.ctx.state !== 'running') return;
       const now = this.ctx.currentTime;
       const noteIdx = pattern[this.musicStep % pattern.length];
@@ -228,36 +227,47 @@ export class SoundEngine {
     }
   }
 
-  toggleMute(): boolean {
-    this.muted = !this.muted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setValueAtTime(this.muted ? 0 : 0.7, this.ctx.currentTime);
-    }
-    if (this.musicEl && !this.musicSource) this.musicEl.muted = this.muted;
-    return this.muted;
+  get musicVolume(): number {
+    return this.musicVol;
   }
 
-  toggleMusic(): boolean {
-    this.musicEnabled = !this.musicEnabled;
+  get sfxVolume(): number {
+    return this.sfxVol;
+  }
+
+  setMusicVolume(v: number): void {
+    this.musicVol = Math.max(0, Math.min(1, v));
+    this.savePref(MUSIC_PREF_KEY, this.musicVol);
+    const enable = this.musicVol > 0;
+    if (enable !== this.musicEnabled) {
+      this.musicEnabled = enable;
+      if (enable) this.startMusic();
+      else this.stopMusic();
+    }
+    this.applyMusicVolume(0.05);
+  }
+
+  setSfxVolume(v: number): void {
+    this.sfxVol = Math.max(0, Math.min(1, v));
+    this.savePref(SFX_PREF_KEY, this.sfxVol);
+    if (this.sfxGain) this.sfxGain.gain.value = 0.85 * this.sfxVol;
+  }
+
+  private savePref(key: string, v: number): void {
     try {
-      localStorage.setItem(MUSIC_PREF_KEY, this.musicEnabled ? '1' : '0');
+      localStorage.setItem(key, String(v));
     } catch {
       // ignore
     }
-    if (!this.musicEnabled) {
-      this.stopMusic();
-    } else {
-      this.startMusic();
+  }
+
+  private loadPref(key: string): number {
+    try {
+      const v = Number(localStorage.getItem(key) ?? '1');
+      return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
+    } catch {
+      return 1;
     }
-    return this.musicEnabled;
-  }
-
-  isMuted(): boolean {
-    return this.muted;
-  }
-
-  isMusicEnabled(): boolean {
-    return this.musicEnabled;
   }
 
   playMove(): void {
@@ -266,7 +276,7 @@ export class SoundEngine {
 
   /** Arcane Dash whoosh (+ a solid "thock" when it lands flush against an obstacle). */
   playDash(hitWall = false): void {
-    if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const len = Math.floor(this.ctx.sampleRate * 0.16);
     const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
@@ -319,7 +329,7 @@ export class SoundEngine {
   }
 
   playLand(intensity = 0.6): void {
-    if (!this.ctx || !this.sfxGain || this.muted) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const vol = Math.min(0.45, Math.max(0.08, intensity * 0.35));
     const osc = this.ctx.createOscillator();
@@ -336,7 +346,7 @@ export class SoundEngine {
   }
 
   playSplash(): void {
-    if (!this.ctx || !this.sfxGain || this.muted) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     // White noise burst filtered for water splash
     const bufferSize = Math.floor(this.ctx.sampleRate * 0.28);
@@ -364,7 +374,7 @@ export class SoundEngine {
   }
 
   playSpell(category: 'light' | 'dark'): void {
-    if (!this.ctx || !this.sfxGain || this.muted) return;
+    if (!this.ctx || !this.sfxGain) return;
     const notes = category === 'light' ? [523.25, 659.25, 783.99, 1046.5] : [392.0, 311.13, 261.63, 196.0];
     notes.forEach((f, idx) => {
       setTimeout(() => {
@@ -407,7 +417,7 @@ export class SoundEngine {
     type: OscillatorType,
     volume: number
   ): void {
-    if (!this.ctx || !this.sfxGain || this.muted) return;
+    if (!this.ctx || !this.sfxGain) return;
     if (this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();

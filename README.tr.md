@@ -27,9 +27,9 @@
 
 ---
 
-## 🐧 Debian & Linux Dağıtımlarında Çalıştırma (Sıfır Kurulum)
+## Linux'ta Oynama
 
-Derlenmiş `dist/` klasörü projeye dahildir; son kullanıcıların Node.js kurmasına gerek yoktur (standart `python3` yeterlidir):
+Derlenmiş `dist/` klasörü projeye dahildir, derleme gerekmez. **Node.js 18+** varsa her şey çalışır. Yalnızca `python3` varsa tek başına oynayabilir ve arkadaşının davet bağlantısıyla odasına katılabilirsin, ama oda kuramazsın.
 
 ```bash
 ./play-linux.sh
@@ -43,9 +43,27 @@ Uygulama menüsüne (GNOME, KDE Plasma, XFCE, Cinnamon) masaüstü kısayolu ve 
 
 ---
 
+## Arkadaşlarla Oynama
+
+Bir kişi odayı kurar, en fazla üç arkadaşı katılır. Odayı kuranda oyun ve Node.js 18+ olmalı; katılanlara yalnızca tarayıcı yeter.
+
+1. Odayı kuran oyunu açar ve **Arkadaşınla oyna → Oda kur** der.
+2. Oda ekranı nasıl davet edeceğini gösterir:
+   - **Aynı Wi-Fi:** İlk bağlantıyı gönder. Oyun arkadaşında da kuruluysa oda onun listesinde kendiliğinden görünür.
+   - **Farklı ağlar:** **İnternet daveti oluştur**'a bas ve çıkan bağlantıyı gönder.
+3. Arkadaşların **Hazırım** der, odayı kuran maçı başlatır.
+
+**İnternet daveti nasıl çalışır:** Oyun geçici bir internet adresi açar. Bunun için [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/) kullanır. Modem ayarı veya hesap gerekmez. Yalnızca odayı kuran, bir kez kurar; kurulu değilse oda ekranı komutu gösterir. Adresi bilen herkes odaya girebilir; odayı kuran çıkınca adres kapanır. Bu ücretsiz bir üçüncü taraf hizmettir, kesintisiz çalışma garantisi yoktur.
+
+**Aynı Wi-Fi'daki arkadaşın bağlanamıyorsa** odayı kuranın güvenlik duvarı oyunu engelliyor olabilir. TCP 8787'ye, otomatik oda listesi için de UDP 8788'e izin ver. Misafir Wi-Fi ağları cihazların birbirini görmesini çoğu zaman engeller; orada internet davetini kullan.
+
+Oyun penceresi açmadan sürekli bir sunucu çalıştırmak için `./start-pvp-server.sh` kullan.
+
+---
+
 ## 🌐 Web Sitenizde veya GitHub Pages'te Yayınlama
 
-Derleme çıktısı (`dist/`) tamamen bağımsız (static, göreli `./` yollu) üretilmiştir. `dist/` klasörünün içeriğini doğrudan sunucunuza yüklemeniz yeterlidir.
+Derleme çıktısı (`dist/`) tamamen bağımsız (static, göreli `./` yollu) üretilmiştir. `dist/` klasörünün içeriğini doğrudan sunucunuza yüklemeniz yeterlidir. Çevrimiçi oda kurmak için ayrıca projedeki Node.js sunucusu gerekir.
 
 ---
 
@@ -69,3 +87,5 @@ Kendi ürettiğiniz büyücü karakterlerini, blok dokularını, büyü ikonlar�
 ## 📄 Lisans
 
 MIT License
+
+Yazı tipleri: Lato (SIL OFL 1.1) ve TeX Gyre Bonum (GUST Font License), ayrıntılar `src/fonts/LICENSE.txt` içinde.

@@ -24,6 +24,7 @@ export interface PvpClientEvents {
     reason?: string,
     score?: number
   ) => void;
+  onPeerLeft?: (peerId: string) => void;
   onPingUpdate?: (rttMs: number) => void;
 }
 
@@ -79,6 +80,8 @@ export class PvpClient {
         };
 
         ws.onclose = () => {
+          // A socket we already replaced or closed on purpose must not reset current state
+          if (this.ws !== ws) return;
           this.stopPingLoop();
           this.ws = null;
           this.currentRoom = null;
@@ -133,6 +136,14 @@ export class PvpClient {
 
   setReady(ready: boolean): void {
     this.send({ type: 'set_ready', ready });
+  }
+
+  setWizard(wizardId: WizardCharacterId): void {
+    this.send({ type: 'set_wizard', wizardId });
+  }
+
+  notifyMatchFinished(): void {
+    this.send({ type: 'match_finished' });
   }
 
   updateRoomSettings(settings: {
@@ -206,6 +217,7 @@ export class PvpClient {
         this.events.onPingUpdate?.(this.rttMs);
         break;
       case 'peer_left':
+        this.events.onPeerLeft?.(msg.peerId);
         break;
     }
   }

@@ -19,6 +19,14 @@ export const PHYSICS = {
   FAST_FALL_SPEED: 13.8,
   /** Meteor cursed block minimum fall speed */
   METEOR_FALL_SPEED: 7.2,
+  /** Max downward speed (m/s) while the controlled piece is already touching the tower */
+  CONTACT_PRESS_SPEED: 1.2,
+  /** Max downward speed (m/s) on the last few centimetres before the piece touches something */
+  TOUCHDOWN_SPEED: 3.0,
+  /** Settled bricks slower than this (m/s, rad/s) count as resting */
+  REST_SPEED: 0.05,
+  /** Online rivals are shown this many ms in the past to hide network jitter */
+  REMOTE_DELAY_MS: 110,
   /** Horizontal snap step in meters (authentic Tricky Towers 0.5-block grid!) */
   SNAP_STEP: 0.5,
   /** Fine micro-nudge step when holding Shift */

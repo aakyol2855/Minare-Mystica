@@ -53,10 +53,36 @@ export interface BrickEntity {
   isActive: boolean;
   landedAge: number;
   hasIvy: boolean;
+  /** 1 right after touchdown, eases to 0 — drives the landing squash animation */
+  squash: number;
   prevX: number;
   prevY: number;
   prevAngle: number;
 }
+
+/** A lost brick drifting down beneath the water surface (visual only, no physics body). */
+export interface SinkingBrick {
+  type: TetrominoType;
+  modifier: BrickModifier;
+  scale: number;
+  cells: ReadonlyArray<readonly [number, number]>;
+  x: number;
+  y: number;
+  angle: number;
+  vx: number;
+  vy: number;
+  omega: number;
+  life: number;
+  maxLife: number;
+}
+
+interface RemoteFrame {
+  t: number;
+  beam: number;
+  bricks: Map<number, readonly [number, number, number]>;
+}
+
+const CRYSTAL_KINDS: FloatingCrystal['kind'][] = ['mana', 'sun', 'emerald', 'chaos', 'heart'];
 
 export interface VineBond {
   brickA: BrickEntity;
@@ -166,9 +192,17 @@ export class LaneWorld {
   private dashDistOutput = new planck.Distance.Output();
   private dashDistCache = new planck.Distance.Cache();
 
-  // Remote PvP snapshot interpolation targets
-  private remoteBrickTargets = new Map<number, { x: number; y: number; angle: number }>();
-  private remoteBeamAngleTarget = 0;
+  // Remote PvP playback: snapshots are buffered and replayed slightly in the past, so network
+  // jitter never shows up as stutter. Times are in the sender's clock (ms).
+  private remoteFrames: RemoteFrame[] = [];
+  private remoteClock = 0;
+  private remoteFrameAge = 0;
+
+  sinking: SinkingBrick[] = [];
+
+  // Taps made during the short gap between two pieces are applied to the next piece
+  private bufferedMove = 0;
+  private bufferedTurns = 0;
 
   // Mode progression metrics
   towerTopY = 0;
@@ -427,9 +461,9 @@ export class LaneWorld {
       this.addPopup(
         0,
         Math.max(4.5, this.towerTopY + 1.5),
-        `AŞAMA ${newStage} BAŞLADI!`,
+        `Aşama ${newStage}`,
         '#fde047',
-        '+1 Can & Alt Katman Mühürlendi'
+        '+1 can, temel sağlamlaştı'
       );
       this.events.onMilestone?.(this.id, newStage);
     }
@@ -615,7 +649,7 @@ export class LaneWorld {
         this.wasTiltedHard = false;
         this.beamStabilizeTimer = Math.max(this.beamStabilizeTimer, 2.5);
         if (!this.lightSpell) this.lightSpell = 'ivy';
-        this.addPopup(0, Math.max(3.5, this.towerTopY + 1), '⚖️ TORK USTASI!', '#4ade80');
+        this.addPopup(0, Math.max(3.5, this.towerTopY + 1), 'Denge ustası!', '#4ade80');
       }
     }
 
@@ -706,8 +740,8 @@ export class LaneWorld {
       case 'gale':
         this.activeEvent = {
           id: 'gale',
-          title: '🌪 İRTİFA FIRTINASI',
-          subtitle: 'Yüksek katmanlarda sert rüzgar torku!',
+          title: 'İrtifa Fırtınası',
+          subtitle: 'Yükseklerde sert rüzgâr',
           color: '#7dd3fc',
           remaining: 11.0,
         };
@@ -716,8 +750,8 @@ export class LaneWorld {
         this.modifierQueue.unshift('ice', 'ice');
         this.activeEvent = {
           id: 'frost',
-          title: '❄️ AYAZ CEPHESİ',
-          subtitle: 'Sıradaki 2 blok buzlandı!',
+          title: 'Ayaz Cephesi',
+          subtitle: 'Sıradaki 2 blok buz tuttu',
           color: '#bae6fd',
           remaining: 8.0,
         };
@@ -726,8 +760,8 @@ export class LaneWorld {
         this.world.setGravity(new planck.Vec2(0, PHYSICS.GRAVITY_Y * 1.28));
         this.activeEvent = {
           id: 'gravity',
-          title: '☄️ AĞIR ÇEKİM DALGASI',
-          subtitle: 'Yerçekimi ve kule ağırlığı arttı!',
+          title: 'Ağır Çekim',
+          subtitle: 'Bloklar daha ağır',
           color: '#f43f5e',
           remaining: 10.0,
         };
@@ -736,8 +770,8 @@ export class LaneWorld {
         this.modifierQueue.unshift('ivy_seed', 'ivy_seed');
         this.activeEvent = {
           id: 'blessing',
-          title: '✨ ALTIN MANA TUTULMASI',
-          subtitle: 'Sıradaki 2 blok sarmaşık kutsamalı!',
+          title: 'Mana Tutulması',
+          subtitle: 'Sıradaki 2 blok sarmaşıklı',
           color: '#4ade80',
           remaining: 9.0,
         };
@@ -828,6 +862,7 @@ export class LaneWorld {
       isActive: true,
       landedAge: 0,
       hasIvy: modifier === 'ivy_seed',
+      squash: 0,
       prevX: 0,
       prevY: spawnY,
       prevAngle: 0,
@@ -843,6 +878,14 @@ export class LaneWorld {
     this.supportTimer = 0;
     this.stuckTimer = 0;
     this.lastCheckY = spawnY;
+
+    if (this.bufferedMove !== 0) this.targetX = this.bufferedMove;
+    if (this.bufferedTurns !== 0 && modifier !== 'no_rotate') {
+      this.rotationQuarter = this.bufferedTurns;
+      this.targetAngle = this.rotationQuarter * (Math.PI / 2);
+    }
+    this.bufferedMove = 0;
+    this.bufferedTurns = 0;
   }
 
   private createChamferedCellVertices(cx: number, cy: number, scale: number): planck.Vec2[] {
@@ -896,6 +939,19 @@ export class LaneWorld {
     let fallSpeed = this.fastDropping ? Math.max(PHYSICS.FAST_FALL_SPEED, baseFall * 2.2) : baseFall;
     if (piece.modifier === 'meteor') {
       fallSpeed = Math.max(fallSpeed, PHYSICS.METEOR_FALL_SPEED);
+    }
+    // Once the piece is resting on something, stop driving it down at full speed: otherwise a
+    // fast drop keeps ramming the tower until the piece locks.
+    if (this.supportTimer > 0) {
+      fallSpeed = Math.min(fallSpeed, PHYSICS.CONTACT_PRESS_SPEED);
+    } else if (
+      fallSpeed > PHYSICS.TOUCHDOWN_SPEED &&
+      piece.modifier !== 'meteor' &&
+      this.pieceOverlapsAt(piece, pos.x, pos.y - fallSpeed * dt * 1.5, angle)
+    ) {
+      // Brake just before impact. The solver treats the driven piece as if it had endless push,
+      // so hitting at full fast-drop speed would launch the bricks underneath.
+      fallSpeed = PHYSICS.TOUCHDOWN_SPEED;
     }
 
     this.scratchVel.set(vx, -fallSpeed);
@@ -1011,13 +1067,14 @@ export class LaneWorld {
       const impactIntensity = wasFastDrop || piece.modifier === 'stone' ? 0.95 : 0.55;
       this.events.onLand?.(this.id, impactIntensity, piece.modifier);
       this.spawnLandingDust(finalPos.x, finalPos.y - 0.4, piece);
+      piece.squash = wasFastDrop ? 1 : 0.55;
 
       if (interlockedInNotch) {
         this.interlockCount++;
         this.events.onInterlock?.(this.id);
         this.spawnRing(finalPos.x, finalPos.y, '#fde047');
         if (this.interlockCount % 2 === 1 || this.mode === 'puzzle') {
-          this.addPopup(finalPos.x, finalPos.y + 0.85, 'KENETLENDİ!', '#fde047');
+          this.addPopup(finalPos.x, finalPos.y + 0.85, 'Kenetlendi!', '#fde047');
         }
       }
 
@@ -1028,7 +1085,7 @@ export class LaneWorld {
       // Casual Puzzle Ivy recharge every 4 placed bricks!
       if (this.mode === 'puzzle' && this.bricksPlaced % 4 === 0 && !this.lightSpell) {
         this.lightSpell = 'ivy';
-        this.addPopup(finalPos.x, finalPos.y + 1.2, '+ SARMAŞIK HAZIR [E]', '#4ade80');
+        this.addPopup(finalPos.x, finalPos.y + 1.2, 'Sarmaşık hazır', '#4ade80');
       }
 
       if (this.mode === 'survival' && this.bricksPlaced >= this.nextSurvivalSpellAt) {
@@ -1231,6 +1288,21 @@ export class LaneWorld {
         const omega = Math.abs(b.body.getAngularVelocity());
         if (omega > maxTiltOmega) maxTiltOmega = omega;
 
+        // Resting bricks shed solver noise so a balanced tower does not slowly creep apart.
+        // Real motion (leaning, sliding, ice, a tilting scale) is well above this speed.
+        if (
+          b.landedAge > 0.5 &&
+          b.modifier !== 'ice' &&
+          !this.scalesBeamBody &&
+          omega < PHYSICS.REST_SPEED &&
+          Math.abs(vel.x) < PHYSICS.REST_SPEED &&
+          Math.abs(vel.y) < PHYSICS.REST_SPEED
+        ) {
+          this.scratchVel.set(vel.x * 0.9, vel.y);
+          b.body.setLinearVelocity(this.scratchVel);
+          b.body.setAngularVelocity(b.body.getAngularVelocity() * 0.9);
+        }
+
         if (omega > 2.2 && Math.random() < 0.25) {
           this.particles.push({
             x: pos.x + (Math.random() - 0.5) * 0.6,
@@ -1293,6 +1365,7 @@ export class LaneWorld {
       this.spawnCooldown = 0.2;
     }
 
+    this.sinkBrick(brick);
     this.destroyBrickAtIndex(index);
     this.bricksLost++;
     this.spawnSplash(pos.x, PHYSICS.WATER_SURFACE_Y);
@@ -1301,9 +1374,9 @@ export class LaneWorld {
     if (this.mode === 'survival' || this.mode === 'scales' || this.mode === 'endless') {
       this.hearts = Math.max(0, this.hearts - 1);
       this.screenShake = 0.55;
-      this.addPopup(pos.x, 1.5, '-1 CAN!', '#fb7185');
+      this.addPopup(pos.x, 1.5, '-1 can', '#fb7185');
       if (this.hearts <= 0) {
-        this.eliminate('Tüm canlar tükendi!');
+        this.eliminate('Canları tükendi');
       }
     } else if (this.mode === 'puzzle') {
       // Authentic Tricky Towers Puzzle Mechanic:
@@ -1315,10 +1388,29 @@ export class LaneWorld {
       this.addPopup(
         0,
         this.laserY - 0.3,
-        `⚠ LAZER ALÇALDI! (-${PHYSICS.PUZZLE_LASER_DROP_STEP}m)`,
+        'Lazer alçaldı',
         '#f97316'
       );
     }
+  }
+
+  private sinkBrick(brick: BrickEntity): void {
+    const pos = brick.body.getPosition();
+    const vel = brick.body.getLinearVelocity();
+    this.sinking.push({
+      type: brick.type,
+      modifier: brick.modifier,
+      scale: brick.scale,
+      cells: brick.cells,
+      x: pos.x,
+      y: pos.y,
+      angle: brick.body.getAngle(),
+      vx: vel.x * 0.4,
+      vy: Math.max(-6, vel.y),
+      omega: Math.max(-2, Math.min(2, brick.body.getAngularVelocity() * 0.5)),
+      life: 1.3,
+      maxLife: 1.3,
+    });
   }
 
   private destroyBrickAtIndex(index: number): void {
@@ -1374,7 +1466,7 @@ export class LaneWorld {
         this.nextEndlessBlessingY += 5.0;
         this.grantRandomSpell(false); // Always helpful Light Magic in Endless blessings!
         this.events.onMilestone?.(this.id, reachedH);
-        this.addPopup(0, reachedH + 0.8, `✦ ${reachedH}m KUTSAMASI!`, '#4ade80');
+        this.addPopup(0, reachedH + 0.8, `${reachedH} metre!`, '#4ade80');
       }
       // Foundation Rune Anchoring + Bonus Heart every 10.0m climbed!
       if (this.settledTopY >= this.nextEndlessAnchorY) {
@@ -1383,7 +1475,7 @@ export class LaneWorld {
         this.anchorLowestTowerLayer();
         if (this.hearts < this.maxHearts) {
           this.hearts++;
-          this.addPopup(0, anchorH + 1.6, '+1 CAN & TEMEL MÜHRÜ!', '#fde047');
+          this.addPopup(0, anchorH + 1.6, '+1 can', '#fde047', 'Kulenin temeli sağlamlaştı');
         }
       }
     } else if (this.mode === 'scales') {
@@ -1438,9 +1530,9 @@ export class LaneWorld {
         this.addPopup(
           0,
           this.laserY - 0.5,
-          `★ HEDEF TAMAM (${targetGoal} BLOK)!`,
+          'Hedef tamam!',
           '#4ade80',
-          'Rekor için dizmeye devam et!'
+          'Daha fazlası için dizmeye devam et'
         );
       }
 
@@ -1479,7 +1571,7 @@ export class LaneWorld {
           }
           this.puzzleScore = this.bricks.filter((br) => !br.isActive).length;
           this.events.onLaserZap?.(this.id);
-          this.eliminate(`Lazer bloğu yaktı! (${this.puzzleScore} blok kurtuldu)`);
+          this.eliminate(`Lazer bloğa değdi, ${this.puzzleScore} blok kaldı`);
           return;
         }
       }
@@ -1536,23 +1628,23 @@ export class LaneWorld {
 
     if (crystal.kind === 'emerald') {
       this.bindBrickWithIvy(capturingBrick);
-      this.addPopup(crystal.x, crystal.y + 0.6, 'ZÜMRÜT SARMAŞIK!', '#4ade80');
+      this.addPopup(crystal.x, crystal.y + 0.6, 'Zümrüt sarmaşık', '#4ade80');
     } else if (crystal.kind === 'sun') {
       this.beamStabilizeTimer = Math.max(this.beamStabilizeTimer, 5.5);
       this.grantRandomSpell();
-      this.addPopup(crystal.x, crystal.y + 0.6, 'DENGE MÜHRÜ!', '#fde047');
+      this.addPopup(crystal.x, crystal.y + 0.6, 'Denge kilidi', '#fde047');
     } else if (crystal.kind === 'heart') {
       this.hearts = Math.min(this.maxHearts, this.hearts + 1);
-      this.addPopup(crystal.x, crystal.y + 0.6, '+1 CAN KRİSTALİ!', '#fb7185');
+      this.addPopup(crystal.x, crystal.y + 0.6, '+1 can', '#fb7185');
     } else if (crystal.kind === 'chaos') {
       this.events.onChaosCrystalAttack?.(this.id);
-      this.addPopup(crystal.x, crystal.y + 0.6, '+2 KAOS KRİSTALİ!', '#c084fc', 'Rakibe lanet gönderildi!');
+      this.addPopup(crystal.x, crystal.y + 0.6, 'Kaos kristali +2', '#c084fc', 'Rakibe lanet gitti');
     } else {
       this.grantRandomSpell();
       this.addPopup(
         crystal.x,
         crystal.y + 0.6,
-        `KRİSTAL ${this.crystalsCollected}/${this.scalesCrystalQuota}`,
+        `Kristal ${this.crystalsCollected}/${this.scalesCrystalQuota}`,
         '#38bdf8'
       );
     }
@@ -1634,9 +1726,9 @@ export class LaneWorld {
     this.addPopup(
       0,
       Math.max(4, this.towerTopY + 2),
-      tier === 0 ? '🛡 SON UMUT KUTSAMASI!' : '🛡 SON UMUT (Zayıf)',
+      'Son Umut!',
       '#4ade80',
-      'Yavaş iniş • Lanet kalkanı • Destek büyüsü'
+      'Yavaş iniş ve lanet kalkanı'
     );
     this.spawnSparks(0, Math.max(2, this.towerTopY), '#4ade80', 26);
     this.events.onComeback?.(this.id, tier);
@@ -1653,6 +1745,8 @@ export class LaneWorld {
     const idx = this.bricks.indexOf(piece);
     this.activePiece = null;
     this.fastDropping = false;
+    this.bufferedMove = 0;
+    this.bufferedTurns = 0;
     this.spawnCooldown = 0.25;
     if (idx >= 0) {
       this.destroyBrickAtIndex(idx);
@@ -1665,7 +1759,7 @@ export class LaneWorld {
     this.isFinished = true;
     this.wizardMood = 'cheer';
     this.wizardAnimTimer = 10;
-    this.addPopup(0, Math.max(4, this.towerTopY), 'ZAFER!', '#4ade80');
+    this.addPopup(0, Math.max(4, this.towerTopY), 'Zafer!', '#4ade80');
     this.events.onLaneWin?.(this.id);
   }
 
@@ -1682,8 +1776,15 @@ export class LaneWorld {
   // =========================================================================
 
   moveHorizontal(dir: -1 | 1, micro = false): void {
-    if (!this.activePiece || this.isFinished || this.isEliminated) return;
+    if (this.isFinished || this.isEliminated) return;
     const actualDir: -1 | 1 = this.vortexTimer > 0 ? (-dir as -1 | 1) : dir;
+    if (!this.activePiece) {
+      if (this.player.isHuman && this.bricksPlaced > 0) {
+        const step = micro ? PHYSICS.MICRO_STEP : PHYSICS.SNAP_STEP;
+        this.bufferedMove = Math.max(-1.5, Math.min(1.5, this.bufferedMove + actualDir * step));
+      }
+      return;
+    }
     const pos = this.activePiece.body.getPosition();
     if ((this.targetX - pos.x) * actualDir < -0.55) {
       this.targetX = Math.round(pos.x * 4) / 4;
@@ -1802,20 +1903,44 @@ export class LaneWorld {
     return hit;
   }
 
+  /**
+   * If turning in place would drive the piece into the tower or a wall, slide it to the nearest
+   * free half-block column instead, so rotating beside the tower no longer knocks it over.
+   */
+  private kickAfterRotation(piece: BrickEntity): void {
+    const y = piece.body.getPosition().y;
+    if (!this.pieceOverlapsAt(piece, this.targetX, y, this.targetAngle)) return;
+    for (const dx of [0.5, -0.5, 1, -1]) {
+      const x = this.targetX + dx;
+      if (Math.abs(x) > PHYSICS.MAX_TARGET_X) continue;
+      if (!this.pieceOverlapsAt(piece, x, y, this.targetAngle)) {
+        this.targetX = x;
+        return;
+      }
+    }
+  }
+
   rotate(dir: -1 | 1): void {
-    if (!this.activePiece || this.isFinished || this.isEliminated) return;
+    if (this.isFinished || this.isEliminated) return;
+    if (!this.activePiece) {
+      if (this.player.isHuman && this.bricksPlaced > 0) {
+        this.bufferedTurns = Math.max(-2, Math.min(2, this.bufferedTurns + dir));
+      }
+      return;
+    }
     if (this.activePiece.modifier === 'no_rotate') {
       this.events.onRotate?.(this.id, true);
       this.addPopup(
         this.activePiece.body.getPosition().x,
         this.activePiece.body.getPosition().y + 0.8,
-        'KİLİTLİ!',
+        'Kilitli!',
         '#fb7185'
       );
       return;
     }
     this.rotationQuarter += dir;
     this.targetAngle = this.rotationQuarter * (Math.PI / 2);
+    this.kickAfterRotation(this.activePiece);
     this.events.onRotate?.(this.id, false);
   }
 
@@ -1828,7 +1953,7 @@ export class LaneWorld {
       this.events.onHold?.(this.id, true);
       if (isCursed) {
         const p = this.activePiece.body.getPosition();
-        this.addPopup(p.x, p.y + 0.7, 'LANETLİ SAKLANAMAZ!', '#fb7185');
+        this.addPopup(p.x, p.y + 0.7, 'Lanetli blok saklanamaz', '#fb7185');
       }
       return false;
     }
@@ -2015,7 +2140,7 @@ export class LaneWorld {
     }
 
     const def = SPELL_DEFINITIONS[spell];
-    this.addPopup(0, Math.max(3.5, this.towerTopY + 1.5), def.name.toUpperCase(), def.color);
+    this.addPopup(0, Math.max(3.5, this.towerTopY + 1.5), def.name, def.color);
     this.events.onSpellCast?.(this.id, spell, this.id);
     return true;
   }
@@ -2035,7 +2160,7 @@ export class LaneWorld {
   receiveDarkCurse(spell: DarkSpellId, casterName: string): void {
     if (this.isFinished || this.isEliminated) return;
     if (this.comebackTimer > 0) {
-      this.addPopup(0, Math.max(3, this.towerTopY + 1.5), '🛡 SON UMUT KALKANI!', '#4ade80', 'Lanet engellendi');
+      this.addPopup(0, Math.max(3, this.towerTopY + 1.5), 'Kalkan!', '#4ade80', 'Lanet engellendi');
       this.spawnRing(0, Math.max(2, this.towerTopY), '#4ade80');
       return;
     }
@@ -2086,7 +2211,7 @@ export class LaneWorld {
       Math.max(4, this.towerTopY + 1.8),
       `${def.name}!`,
       def.color,
-      `${casterName} büyü yaptı`
+      `${casterName} gönderdi`
     );
     this.spawnSparks(0, Math.max(3, this.towerTopY + 1), def.color, 22);
   }
@@ -2250,6 +2375,23 @@ export class LaneWorld {
 
   private updateParticles(dt: number): void {
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+    for (const b of this.bricks) {
+      if (b.squash > 0) b.squash = Math.max(0, b.squash - dt * 5.5);
+    }
+    for (let i = this.sinking.length - 1; i >= 0; i--) {
+      const s = this.sinking[i];
+      s.life -= dt;
+      if (s.life <= 0) {
+        this.sinking.splice(i, 1);
+        continue;
+      }
+      // Water drag: the brick loses its fall speed quickly, then drifts down
+      s.vy += (-1.1 - s.vy) * Math.min(1, dt * 5);
+      s.vx *= 1 - Math.min(1, dt * 2);
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.angle += s.omega * dt;
+    }
     for (let i = this.dashTrails.length - 1; i >= 0; i--) {
       this.dashTrails[i].life -= dt;
       if (this.dashTrails[i].life <= 0) this.dashTrails.splice(i, 1);
@@ -2341,7 +2483,8 @@ export class LaneWorld {
       (this.chronoTimer > 0 ? 8 : 0) |
       (this.magnetTimer > 0 ? 16 : 0) |
       (this.vortexTimer > 0 ? 32 : 0) |
-      (this.fogTimer > 0 ? 64 : 0);
+      (this.fogTimer > 0 ? 64 : 0) |
+      (this.extraPlatformTimer > 0 ? 128 : 0);
 
     return {
       laneId: this.id,
@@ -2362,6 +2505,17 @@ export class LaneWorld {
       finishTimerQ: Math.round(this.finishHoldTimer * 100),
       targetXQ: Math.round(this.targetX * 100),
       targetAngQ: Math.round(this.targetAngle * 1000),
+      gems:
+        this.mode === 'scales'
+          ? this.crystals
+              .filter((c) => !c.collected)
+              .map((c) => [
+                c.id,
+                Math.round(c.x * 100),
+                Math.round(c.y * 100),
+                CRYSTAL_KINDS.indexOf(c.kind),
+              ])
+          : undefined,
       bricks: packedBricks,
     };
   }
@@ -2376,12 +2530,18 @@ export class LaneWorld {
     this.scalesStage = snap.stage;
     this.laserY = snap.laserYQ / 10;
     this.targetLaserY = this.laserY;
-    this.puzzleScore = snap.placed;
+    if (this.settledTopY > this.endlessPeakHeight) this.endlessPeakHeight = this.settledTopY;
+    this.puzzleScore = snap.bricks.reduce((n, b) => n + (b[7] & 1 ? 0 : 1), 0);
     this.holdType = snap.holdIdx >= 0 ? decodeType(snap.holdIdx) : null;
     this.nextPieces = snap.nextIdxs.map(decodeType);
-    this.lightSpell = decodeLightSpell(snap.lightIdx);
-    this.darkSpell = decodeDarkSpell(snap.darkIdx);
-    this.remoteBeamAngleTarget = snap.beamAngQ / 1000;
+    const light = decodeLightSpell(snap.lightIdx);
+    const dark = decodeDarkSpell(snap.darkIdx);
+    if ((this.lightSpell && !light) || (this.darkSpell && !dark)) {
+      this.wizardMood = 'cast';
+      this.wizardAnimTimer = 1.1;
+    }
+    this.lightSpell = light;
+    this.darkSpell = dark;
     this.finishHoldTimer = snap.finishTimerQ / 100;
     this.targetX = snap.targetXQ / 100;
     this.targetAngle = snap.targetAngQ / 1000;
@@ -2391,6 +2551,29 @@ export class LaneWorld {
     if (snap.statusBits & 16) this.magnetTimer = Math.max(this.magnetTimer, 0.5);
     if (snap.statusBits & 32) this.vortexTimer = Math.max(this.vortexTimer, 0.5);
     if (snap.statusBits & 64) this.fogTimer = Math.max(this.fogTimer, 0.5);
+    const hasExtra = (snap.statusBits & 128) !== 0;
+    if (hasExtra && this.extraPlatformBodies.length === 0) this.summonExtraPlatforms(28);
+    else if (!hasExtra && this.extraPlatformBodies.length > 0) this.removeExtraPlatforms();
+
+    if (snap.gems) {
+      const live = new Set(snap.gems.map((g) => g[0]));
+      for (const c of this.crystals) {
+        if (!live.has(c.id) && c.y < this.towerTopY + 2) this.spawnSparks(c.x, c.y, '#fde047', 12);
+      }
+      const phases = new Map(this.crystals.map((c) => [c.id, c.phase]));
+      this.crystals = snap.gems.map(([id, x, y, kind]) => ({
+        id,
+        x: x / 100,
+        y: y / 100,
+        radius: 0.46,
+        kind: CRYSTAL_KINDS[kind] ?? 'mana',
+        collected: false,
+        touchTimer: 0,
+        phase: phases.get(id) ?? id,
+      }));
+    }
+
+    const frame: RemoteFrame = { t: snap.t, beam: snap.beamAngQ / 1000, bricks: new Map() };
 
     const seenIds = new Set<number>();
     const existingById = new Map<number, BrickEntity>();
@@ -2410,7 +2593,7 @@ export class LaneWorld {
       const isActive = (flags & 1) !== 0;
       const hasIvy = (flags & 2) !== 0;
 
-      this.remoteBrickTargets.set(id, { x: tx, y: ty, angle: tang });
+      frame.bricks.set(id, [tx, ty, tang]);
 
       let ent = existingById.get(id);
       if (!ent) {
@@ -2435,6 +2618,7 @@ export class LaneWorld {
           isActive,
           landedAge: isActive ? 0 : 1,
           hasIvy,
+          squash: 0,
           prevX: tx,
           prevY: ty,
           prevAngle: tang,
@@ -2442,6 +2626,11 @@ export class LaneWorld {
         this.bricks.push(ent);
       } else {
         ent.modifier = mod;
+        if (ent.isActive && !isActive) {
+          ent.squash = 0.7;
+          this.spawnLandingDust(tx, ty - 0.4, ent);
+          this.events.onLand?.(this.id, 0.6, mod);
+        }
         ent.isActive = isActive;
         ent.hasIvy = hasIvy;
       }
@@ -2452,29 +2641,48 @@ export class LaneWorld {
     for (let i = this.bricks.length - 1; i >= 0; i--) {
       const b = this.bricks[i];
       if (!seenIds.has(b.id)) {
-        this.remoteBrickTargets.delete(b.id);
+        const p = b.body.getPosition();
+        if (p.y < PHYSICS.WATER_SURFACE_Y + 1.8) {
+          this.sinkBrick(b);
+          this.spawnSplash(p.x, PHYSICS.WATER_SURFACE_Y);
+          this.events.onSplash?.(this.id, p.x);
+        }
         this.destroyBrickAtIndex(i);
       }
     }
+
+    if (this.remoteFrames.length === 0) this.remoteClock = frame.t;
+    this.remoteFrames.push(frame);
+    if (this.remoteFrames.length > 20) this.remoteFrames.shift();
+    this.remoteFrameAge = 0;
   }
 
   private stepRemoteInterpolation(dt: number): void {
-    const k = Math.min(1, dt * 20);
-    for (const b of this.bricks) {
-      const tgt = this.remoteBrickTargets.get(b.id);
-      if (!tgt) continue;
-      const cur = b.body.getPosition();
-      const nx = cur.x + (tgt.x - cur.x) * k;
-      const ny = cur.y + (tgt.y - cur.y) * k;
-      const curAng = b.body.getAngle();
-      const na = curAng + (tgt.angle - curAng) * k;
-      b.body.setPosition(new planck.Vec2(nx, ny));
-      b.body.setAngle(na);
-    }
+    const frames = this.remoteFrames;
+    if (frames.length > 0) {
+      const ms = dt * 1000;
+      this.remoteFrameAge += ms;
+      const ideal = frames[frames.length - 1].t + this.remoteFrameAge - PHYSICS.REMOTE_DELAY_MS;
+      const drift = ideal - this.remoteClock;
+      if (Math.abs(drift) > 400) this.remoteClock = ideal;
+      else this.remoteClock += ms + drift * 0.03;
 
-    if (this.scalesBeamBody) {
-      const ca = this.scalesBeamBody.getAngle();
-      this.scalesBeamBody.setAngle(ca + (this.remoteBeamAngleTarget - ca) * k);
+      while (frames.length > 2 && frames[1].t <= this.remoteClock) frames.shift();
+      const from = frames[0];
+      const to = frames[1] ?? from;
+      const span = to.t - from.t;
+      const k = span > 0 ? Math.max(0, Math.min(1, (this.remoteClock - from.t) / span)) : 1;
+
+      for (const b of this.bricks) {
+        const next = to.bricks.get(b.id);
+        const prev = from.bricks.get(b.id) ?? next;
+        if (!prev) continue;
+        const end = next ?? prev;
+        this.scratchVel.set(prev[0] + (end[0] - prev[0]) * k, prev[1] + (end[1] - prev[1]) * k);
+        b.body.setPosition(this.scratchVel);
+        b.body.setAngle(prev[2] + (end[2] - prev[2]) * k);
+      }
+      this.scalesBeamBody?.setAngle(from.beam + (to.beam - from.beam) * k);
     }
 
     const desiredCamY =

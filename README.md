@@ -67,9 +67,9 @@ Built to run at high frame rates on **Debian and all major Linux distributions**
 
 ---
 
-## 🐧 Running on Debian & Linux Distributions (Zero Installation)
+## Playing on Linux
 
-The compiled `dist/` directory is included in the repository. End users do not need Node.js or any additional runtime installation. Standard `python3` is sufficient.
+The compiled `dist/` directory is included in the repository, so there is nothing to build. With **Node.js 18+** every feature works. With only `python3` you can play alone and join a friend's invite link, but you cannot host a room.
 
 Simply run:
 
@@ -85,13 +85,31 @@ To add a desktop shortcut and application icon to your desktop environment (GNOM
 
 ---
 
+## Playing with friends
+
+One player hosts the room and up to three friends join. The host needs the game and Node.js 18+; friends only need a browser.
+
+1. The host opens the game and picks **Arkadaşınla oyna → Oda kur**.
+2. The room screen shows how to invite:
+   - **Same Wi-Fi:** send the first link. If your friend also runs the game, the room appears in their list on its own.
+   - **Different networks:** press **İnternet daveti oluştur** and send the link it gives you.
+3. Friends press **Hazırım**, then the host starts the match.
+
+**How the internet invite works:** the game opens a temporary public address with [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/). No router setup or account is needed. Only the host installs it, once; if it is missing, the room screen shows the command. Anyone with the address can enter the room, and it closes when the host leaves. This is a free third-party service without an uptime guarantee.
+
+**If a friend on the same Wi-Fi cannot connect**, the host's firewall may be blocking the game. Allow TCP port 8787, plus UDP port 8788 for the automatic room list. Guest Wi-Fi networks often block devices from seeing each other; use the internet invite there.
+
+To keep a server running for others without opening the game window, use `./start-pvp-server.sh`.
+
+---
+
 ## 🌐 Deploying to Your Website or GitHub Pages
 
 The production build (`dist/`) is completely self-contained and uses relative `./` paths.
 
 Simply upload the contents of the `dist/` directory to your web server or publish them through GitHub Pages.
 
-No backend or web server-side application is required.
+No backend is required for playing alone or on one computer. Hosting online rooms needs the bundled Node.js server.
 
 ---
 
@@ -151,3 +169,5 @@ After adding your assets, run:
 ## 📄 License
 
 This project is licensed under the **MIT License**.
+
+Fonts: Lato (SIL OFL 1.1) and TeX Gyre Bonum (GUST Font License), see `src/fonts/LICENSE.txt`.

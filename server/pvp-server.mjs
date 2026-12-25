@@ -7,14 +7,24 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { LanDiscovery, lanInterfaces } from './lan.mjs';
+import { Tunnel } from './tunnel.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
-const PORT = Number(process.env.PORT || 8787);
-const HOST = process.env.HOST || '0.0.0.0';
+const FIRST_PORT = Number(process.env.PORT || 8787);
+/**
+ * Launcher mode (ARCANE_DESKTOP=1): listen on this computer only until the player hosts a room,
+ * then open the LAN addresses. Otherwise behave as a dedicated server on HOST.
+ */
+const DESKTOP = process.env.ARCANE_DESKTOP === '1';
+const HOST = DESKTOP ? '127.0.0.1' : process.env.HOST || '0.0.0.0';
+const INSTANCE_ID = crypto.randomBytes(6).toString('hex');
+const MAX_MESSAGE_BYTES = 256 * 1024;
+let port = FIRST_PORT;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -26,9 +36,15 @@ const MIME_TYPES = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.woff': 'font/woff',
 };
 
 const WIZARDS = ['azure', 'ember', 'emerald', 'amethyst'];
+const MODES = ['race', 'survival', 'puzzle', 'endless', 'scales'];
+const TERRAINS = ['varied', 'race_anchors', 'classic', 'battlements', 'steps', 'cradle'];
+const DIFFICULTIES = ['easy', 'normal', 'hard'];
 const AI_NAMES = ['Büyücü Zephyr', 'Kahin Ignis', 'Druid Sylva'];
 
 /** @type {Map<string, any>} */
@@ -86,6 +102,7 @@ function serializeRoom(room) {
     puzzleIndex: room.puzzleIndex,
     windEnabled: room.windEnabled,
     fillAi: room.fillAi,
+    inMatch: room.inMatch,
     members: room.members.map((m) => ({
       peerId: m.id,
       name: m.name,
@@ -124,6 +141,18 @@ function removePeerFromRoom(peer) {
   broadcastRoomState(room);
 }
 
+function applyIdentity(peer, msg) {
+  if (msg.name) peer.name = String(msg.name).trim().slice(0, 18) || 'Büyücü';
+  if (WIZARDS.includes(msg.wizardId)) peer.wizardId = msg.wizardId;
+}
+
+function finishRoomMatch(room) {
+  if (!room.inMatch) return;
+  room.inMatch = false;
+  for (const m of room.members) m.ready = m.id === room.hostId;
+  broadcastRoomState(room);
+}
+
 function createRoomForPeer(peer) {
   removePeerFromRoom(peer);
   const code = randomRoomCode();
@@ -148,11 +177,11 @@ function createRoomForPeer(peer) {
 function joinRoomForPeer(peer, code) {
   const room = rooms.get(code);
   if (!room) {
-    sendJson(peer, { type: 'error', message: `Oda bulunamadı: ${code}` });
+    sendJson(peer, { type: 'error', message: `${code} kodlu oda bulunamadı. Farklı ağdaysanız davet bağlantısını kullanın.` });
     return;
   }
   if (room.members.length >= 4) {
-    sendJson(peer, { type: 'error', message: 'Bu oda dolu (Maks 4 büyücü).' });
+    sendJson(peer, { type: 'error', message: 'Bu oda dolu.' });
     return;
   }
   removePeerFromRoom(peer);
@@ -163,7 +192,7 @@ function joinRoomForPeer(peer, code) {
     if (avail) peer.wizardId = avail;
   }
   peer.roomCode = code;
-  peer.ready = true;
+  peer.ready = false;
   room.members.push(peer);
   broadcastRoomState(room);
 }
@@ -199,6 +228,8 @@ function startRoomMatch(room) {
         controlScheme: 'ai',
         wizardId: wiz,
         aiDifficulty: diff,
+        // Only the host simulates AI towers; everyone else mirrors them, so all screens agree.
+        ownerPeerId: room.hostId,
       });
     }
   }
@@ -231,8 +262,7 @@ function handleClientMessage(peer, msg) {
 
   switch (msg.type) {
     case 'hello':
-      peer.name = String(msg.name || 'Büyücü').slice(0, 20);
-      if (WIZARDS.includes(msg.wizardId)) peer.wizardId = msg.wizardId;
+      applyIdentity(peer, msg);
       sendJson(peer, { type: 'welcome', peerId: peer.id });
       break;
 
@@ -241,20 +271,17 @@ function handleClientMessage(peer, msg) {
       break;
 
     case 'create_room':
-      if (msg.name) peer.name = String(msg.name).slice(0, 20);
-      if (WIZARDS.includes(msg.wizardId)) peer.wizardId = msg.wizardId;
+      applyIdentity(peer, msg);
       createRoomForPeer(peer);
       break;
 
     case 'join_room':
-      if (msg.name) peer.name = String(msg.name).slice(0, 20);
-      if (WIZARDS.includes(msg.wizardId)) peer.wizardId = msg.wizardId;
+      applyIdentity(peer, msg);
       joinRoomForPeer(peer, String(msg.roomCode || '').toUpperCase());
       break;
 
     case 'quick_match': {
-      if (msg.name) peer.name = String(msg.name).slice(0, 20);
-      if (WIZARDS.includes(msg.wizardId)) peer.wizardId = msg.wizardId;
+      applyIdentity(peer, msg);
       let openRoom = null;
       for (const r of rooms.values()) {
         if (!r.inMatch && r.members.length < 4) {
@@ -281,13 +308,22 @@ function handleClientMessage(peer, msg) {
       break;
     }
 
+    case 'set_wizard': {
+      const room = peer.roomCode ? rooms.get(peer.roomCode) : null;
+      if (!room || room.inMatch || !WIZARDS.includes(msg.wizardId)) return;
+      if (room.members.some((m) => m !== peer && m.wizardId === msg.wizardId)) return;
+      peer.wizardId = msg.wizardId;
+      broadcastRoomState(room);
+      break;
+    }
+
     case 'update_room_settings': {
       const room = peer.roomCode ? rooms.get(peer.roomCode) : null;
       if (!room || room.hostId !== peer.id) return;
-      room.mode = msg.mode || room.mode;
-      room.terrain = msg.terrain || room.terrain;
-      room.difficulty = msg.difficulty || room.difficulty;
-      room.puzzleIndex = Number(msg.puzzleIndex) || 0;
+      if (MODES.includes(msg.mode)) room.mode = msg.mode;
+      if (TERRAINS.includes(msg.terrain)) room.terrain = msg.terrain;
+      if (DIFFICULTIES.includes(msg.difficulty)) room.difficulty = msg.difficulty;
+      room.puzzleIndex = Math.max(0, Math.min(99, Math.floor(Number(msg.puzzleIndex) || 0)));
       room.windEnabled = Boolean(msg.windEnabled);
       room.fillAi = Boolean(msg.fillAi);
       broadcastRoomState(room);
@@ -296,11 +332,15 @@ function handleClientMessage(peer, msg) {
 
     case 'start_match': {
       const room = peer.roomCode ? rooms.get(peer.roomCode) : null;
-      if (!room || room.hostId !== peer.id) return;
+      if (!room || room.hostId !== peer.id || room.inMatch) return;
+      if (room.members.some((m) => m.id !== room.hostId && !m.ready)) {
+        sendJson(peer, { type: 'error', message: 'Tüm oyuncular hazır olmalı.' });
+        return;
+      }
       if (room.members.length < 2 && !room.fillAi) {
         sendJson(peer, {
           type: 'error',
-          message: 'PvP maçı başlatmak için en az 2 oyuncu olmalı (veya AI Doldur açın).',
+          message: 'Başlamak için en az bir rakip gerekli.',
         });
         return;
       }
@@ -344,8 +384,8 @@ function handleClientMessage(peer, msg) {
 
     case 'lane_event': {
       const room = peer.roomCode ? rooms.get(peer.roomCode) : null;
-      if (!room) return;
-      if (msg.kind === 'win') room.inMatch = false;
+      if (!room || !room.inMatch) return;
+      if (msg.kind !== 'win' && msg.kind !== 'eliminated') return;
       const payload = {
         type: 'lane_event',
         laneId: msg.laneId,
@@ -353,38 +393,167 @@ function handleClientMessage(peer, msg) {
         reason: msg.reason,
         score: msg.score,
       };
-      for (const m of room.members) {
-        if (m.id !== peer.id) sendJson(m, payload);
-      }
+      // Echoed to the sender too: every screen decides the match from the same ordered events.
+      for (const m of room.members) sendJson(m, payload);
+      if (msg.kind === 'win') finishRoomMatch(room);
+      break;
+    }
+
+    case 'match_finished': {
+      const room = peer.roomCode ? rooms.get(peer.roomCode) : null;
+      if (room && room.hostId === peer.id) finishRoomMatch(room);
       break;
     }
   }
 }
 
-const server = http.createServer((req, res) => {
-  if (req.url === '/health') {
+const discovery = new LanDiscovery(
+  () => ({
+    port,
+    rooms: [...rooms.values()]
+      .filter((r) => !r.inMatch && r.members.length < 4)
+      .map((r) => ({
+        code: r.code,
+        host: r.members.find((m) => m.id === r.hostId)?.name ?? '',
+        players: r.members.length,
+        mode: r.mode,
+      })),
+  }),
+  INSTANCE_ID
+);
+const tunnel = new Tunnel(() => port);
+const lanServers = new Map();
+
+/** Accept connections from the local network (launcher mode starts loopback-only). */
+async function openLan() {
+  discovery.start();
+  if (!DESKTOP) return;
+  const jobs = lanInterfaces()
+    .filter((i) => !lanServers.has(i.address))
+    .map(
+      (i) =>
+        new Promise((resolve) => {
+          const srv = createGameServer();
+          srv.once('error', () => resolve());
+          srv.listen(port, i.address, () => {
+            lanServers.set(i.address, srv);
+            resolve();
+          });
+        })
+    );
+  await Promise.all(jobs);
+}
+
+/** Stop accepting new network players; peers already connected are unaffected. */
+function closeLan() {
+  tunnel.stop();
+  for (const srv of lanServers.values()) srv.close();
+  lanServers.clear();
+}
+
+/**
+ * True only for the game window on the host computer. Tunnelled visitors also arrive from
+ * loopback, so the Host header and proxy headers are checked as well.
+ */
+function isHostWindow(req) {
+  const from = req.socket.remoteAddress || '';
+  const hostname = String(req.headers.host || '').replace(/:\d+$/, '');
+  return (
+    (from === '127.0.0.1' || from === '::1' || from === '::ffff:127.0.0.1') &&
+    ['127.0.0.1', 'localhost', '[::1]'].includes(hostname) &&
+    !req.headers['x-forwarded-for'] &&
+    !req.headers['cf-connecting-ip'] &&
+    !req.headers.forwarded
+  );
+}
+
+function hostStatus() {
+  return {
+    app: 'arcane-towers',
+    canHost: true,
+    // Only addresses that really accept connections, so an invite never points nowhere
+    lanUrls: (DESKTOP
+      ? [...lanServers.keys()]
+      : HOST === '0.0.0.0'
+        ? lanInterfaces().map((i) => i.address)
+        : []
+    ).map((address) => `http://${address}:${port}`),
+    tunnel: tunnel.status,
+  };
+}
+
+async function handleApi(req, res, pathname) {
+  const reply = (code, body) => {
+    res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  const local = isHostWindow(req);
+  if (pathname === '/api/info') {
+    return reply(200, local ? hostStatus() : { app: 'arcane-towers', canHost: false });
+  }
+  if (!local) return reply(403, { error: 'forbidden' });
+  if (pathname === '/api/nearby') {
+    discovery.start();
+    return reply(200, { rooms: discovery.list() });
+  }
+  // The custom header forces a CORS preflight, so other websites cannot trigger these.
+  if (req.method !== 'POST' || req.headers['x-arcane'] !== '1') return reply(405, { error: 'method' });
+  if (pathname === '/api/host/open') await openLan();
+  else if (pathname === '/api/host/close') closeLan();
+  else if (pathname === '/api/tunnel/start') tunnel.start();
+  else if (pathname === '/api/tunnel/stop') tunnel.stop();
+  else return reply(404, { error: 'not found' });
+  return reply(200, hostStatus());
+}
+
+function handleRequest(req, res) {
+  const cleanUrl = (req.url || '/').split('?')[0];
+  if (cleanUrl === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, peers: peers.size, rooms: rooms.size }));
     return;
   }
+  if (cleanUrl.startsWith('/api/')) {
+    handleApi(req, res, cleanUrl).catch(() => res.destroy());
+    return;
+  }
 
-  // Serve built dist/ directory so LAN friends can play directly via browser!
-  const cleanUrl = (req.url || '/').split('?')[0];
+  // Serve the built game so friends only need a browser.
   const relPath = cleanUrl === '/' ? 'index.html' : cleanUrl.replace(/^\/+/, '');
   const fullPath = path.resolve(DIST_DIR, relPath);
-
-  if (!fullPath.startsWith(DIST_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+  const stat = fullPath.startsWith(DIST_DIR + path.sep)
+    ? fs.statSync(fullPath, { throwIfNoEntry: false })
+    : undefined;
+  if (!stat?.isFile()) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not Found');
     return;
   }
 
   const ext = path.extname(fullPath).toLowerCase();
-  res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-  fs.createReadStream(fullPath).pipe(res);
-});
+  // Text files shrink to about a quarter, which matters to friends joining over the internet
+  const gzip =
+    ['.html', '.js', '.css', '.json', '.svg'].includes(ext) &&
+    /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
+  res.writeHead(200, {
+    'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+    ...(gzip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : { 'Content-Length': stat.size }),
+    // Bundle files have hashed names; everything else must be revalidated after an update.
+    'Cache-Control': relPath.startsWith('bundle/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+  });
+  const file = fs.createReadStream(fullPath);
+  if (gzip) file.pipe(zlib.createGzip()).pipe(res);
+  else file.pipe(res);
+}
 
-server.on('upgrade', (req, socket) => {
+function createGameServer() {
+  const srv = http.createServer(handleRequest);
+  srv.on('upgrade', handleUpgrade);
+  return srv;
+}
+
+function handleUpgrade(req, socket) {
+  socket.on('error', () => socket.destroy());
   const key = req.headers['sec-websocket-key'];
   if (!key) {
     socket.destroy();
@@ -412,6 +581,7 @@ server.on('upgrade', (req, socket) => {
     name: 'Büyücü',
     wizardId: 'azure',
     ready: true,
+    alive: true,
     roomCode: null,
     socket,
     closed: false,
@@ -421,6 +591,7 @@ server.on('upgrade', (req, socket) => {
   let buffer = Buffer.alloc(0);
 
   socket.on('data', (chunk) => {
+    peer.alive = true;
     buffer = Buffer.concat([buffer, chunk]);
 
     while (buffer.length >= 2) {
@@ -441,6 +612,11 @@ server.on('upgrade', (req, socket) => {
         offset = 10;
       }
 
+      if (payloadLen > MAX_MESSAGE_BYTES) {
+        socket.destroy();
+        return;
+      }
+
       const maskLen = isMasked ? 4 : 0;
       if (buffer.length < offset + maskLen + payloadLen) return;
 
@@ -459,7 +635,7 @@ server.on('upgrade', (req, socket) => {
 
       if (opcode === 0x8) {
         // Close frame
-        peer.closed = true;
+        onDisconnect();
         socket.end();
         return;
       } else if (opcode === 0x9) {
@@ -486,24 +662,53 @@ server.on('upgrade', (req, socket) => {
 
   socket.on('close', onDisconnect);
   socket.on('error', onDisconnect);
-});
+}
 
-server.listen(PORT, HOST, () => {
-  const lanIps = [];
-  const nets = os.networkInterfaces();
-  for (const list of Object.values(nets)) {
-    for (const iface of list || []) {
-      if (iface.family === 'IPv4' && !iface.internal) {
-        lanIps.push(iface.address);
-      }
+// Drop peers whose connection died silently (laptop lid closed, Wi-Fi lost).
+setInterval(() => {
+  for (const peer of peers.values()) {
+    if (!peer.alive) {
+      peer.socket.destroy();
+      continue;
+    }
+    peer.alive = false;
+    try {
+      peer.socket.write(Buffer.from([0x89, 0x00]));
+    } catch {
+      // Socket closed
     }
   }
-  console.log('========================================================');
-  console.log(` 🌐 Arcane Towers PvP & Web Sunucusu Aktif! (Port: ${PORT})`);
-  console.log(` • Yerel adres : http://127.0.0.1:${PORT}`);
-  console.log(` • PvP WS      : ws://127.0.0.1:${PORT}`);
-  for (const ip of lanIps) {
-    console.log(` • LAN (Ağ)    : http://${ip}:${PORT}  (WS: ws://${ip}:${PORT})`);
+}, 10000).unref();
+
+const server = createGameServer();
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE' && DESKTOP && port < FIRST_PORT + 20) {
+    port++;
+    server.listen(port, HOST);
+    return;
   }
-  console.log('========================================================');
+  console.error(
+    err.code === 'EADDRINUSE'
+      ? `Port ${port} kullanımda. Başka bir port için: PORT=9000 ./start-pvp-server.sh`
+      : err.message
+  );
+  process.exit(1);
 });
+server.on('listening', () => {
+  if (HOST === '0.0.0.0') discovery.start();
+  // The launcher waits for this line.
+  console.log(`ARCANE_URL=http://127.0.0.1:${port}/`);
+  console.log(`Arcane Towers sunucusu hazır (port ${port})`);
+  if (HOST === '0.0.0.0') {
+    for (const i of lanInterfaces()) console.log(`  Ağdaki adres: http://${i.address}:${port}`);
+  }
+});
+server.listen(port, HOST);
+
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => {
+    tunnel.stop();
+    process.exit(0);
+  });
+}
+process.on('exit', () => tunnel.stop());

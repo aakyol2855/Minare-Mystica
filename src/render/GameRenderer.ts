@@ -3,10 +3,24 @@ import {
   PHYSICS,
   TETROMINO_CELLS,
   TETROMINO_PALETTES,
+  SPELL_DEFINITIONS,
   WIZARD_THEMES,
 } from '../constants';
-import { BrickEntity, LaneWorld } from '../physics/LaneWorld';
-import { FloatingCrystal, PlatformSegment, SpellId, TetrominoType, WizardTheme } from '../types';
+import { BrickEntity, LaneWorld, SinkingBrick } from '../physics/LaneWorld';
+import { BrickModifier, FloatingCrystal, PlatformSegment, SpellId, TetrominoType, WizardTheme } from '../types';
+
+const UI = {
+  title: 'Bonum, Georgia, serif',
+  text: 'Lato, sans-serif',
+  panel: 'rgba(27, 19, 54, 0.9)',
+  panelDeep: 'rgba(12, 8, 28, 0.6)',
+  line: 'rgba(233, 214, 255, 0.16)',
+  gold: '#f2c14e',
+  cream: '#fbf1da',
+  muted: '#b9add6',
+  red: '#ff7d7d',
+  green: '#7fe08a',
+};
 
 interface Star {
   x: number;
@@ -73,7 +87,7 @@ export class GameRenderer {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  render(lanes: LaneWorld[], dt: number, globalWind: number, alpha = 1, physMs = 0): void {
+  render(lanes: LaneWorld[], dt: number, globalWind: number, alpha = 1, physMs = 0, countdown = 0): void {
     this.time += dt;
     if (dt > 0.0005) {
       const instFps = 1 / dt;
@@ -93,29 +107,36 @@ export class GameRenderer {
 
     if (lanes.length > 0) {
       const laneCount = lanes.length;
-      const laneWidth = w / laneCount;
+      // A single local player gets the first, wider lane; shared-keyboard matches stay equal
+      const localCount = lanes.filter((l) => l.player.isHuman && !l.player.isRemote).length;
+      const ordered =
+        localCount === 1
+          ? [...lanes].sort((a, b) => Number(this.isLocal(b)) - Number(this.isLocal(a)))
+          : lanes;
+      const mainWeight = localCount === 1 && laneCount >= 3 ? 1.4 : 1;
+      const unit = w / (laneCount - 1 + mainWeight);
 
       for (let i = 0; i < laneCount; i++) {
-        const lane = lanes[i];
-        const lx = i * laneWidth;
+        const lane = ordered[i];
+        const laneWidth = i === 0 ? unit * mainWeight : unit;
+        const lx = i === 0 ? 0 : unit * (mainWeight + i - 1);
 
         ctx.save();
         ctx.beginPath();
         ctx.rect(lx, 0, laneWidth, h);
         ctx.clip();
 
-        this.drawLane(ctx, lane, lx, laneWidth, h, laneCount, alpha);
+        this.drawLane(ctx, lane, lx, laneWidth, h, laneCount, alpha, lanes);
 
         ctx.restore();
 
         // Ornate glowing magic column divider between lanes
         if (i > 0) {
           const divGrad = ctx.createLinearGradient(lx, 0, lx, h);
-          divGrad.addColorStop(0, 'rgba(253, 224, 71, 0.05)');
-          divGrad.addColorStop(0.5, 'rgba(125, 211, 252, 0.34)');
-          divGrad.addColorStop(1, 'rgba(56, 189, 248, 0.45)');
+          divGrad.addColorStop(0, 'rgba(12, 8, 28, 0.75)');
+          divGrad.addColorStop(1, 'rgba(12, 8, 28, 0.45)');
           ctx.strokeStyle = divGrad;
-          ctx.lineWidth = 2.2;
+          ctx.lineWidth = 3;
           ctx.beginPath();
           ctx.moveTo(lx, 0);
           ctx.lineTo(lx, h);
@@ -129,11 +150,39 @@ export class GameRenderer {
       } else if (Math.abs(globalWind) > 0.1) {
         this.drawWindIndicator(ctx, w, globalWind);
       }
+      if (countdown > 0) this.drawCountdown(ctx, w, h, countdown);
     }
 
     if (this.showPerfHud) {
       this.drawPerfOverlay(ctx, lanes, physMs);
     }
+  }
+
+  private isLocal(lane: LaneWorld): boolean {
+    return lane.player.isHuman && !lane.player.isRemote;
+  }
+
+  /** Full-screen 3-2-1 before an online match. The last 0.6 s shows the start call. */
+  private drawCountdown(ctx: CanvasRenderingContext2D, w: number, h: number, left: number): void {
+    const n = Math.ceil(left - 0.6);
+    const label = n > 0 ? String(n) : 'Başla!';
+    const phase = n > 0 ? 1 - (left - 0.6 - (n - 1)) : 1 - left / 0.6;
+    const size = Math.min(w, h) * (n > 0 ? 0.24 : 0.17) * (1.25 - 0.25 * Math.min(1, phase * 4));
+
+    ctx.save();
+    ctx.fillStyle = `rgba(12, 8, 28, ${n > 0 ? 0.45 : 0.45 * (1 - phase)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalAlpha = n > 0 ? 1 : 1 - phase * phase;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.font = `700 ${size}px ${UI.title}`;
+    ctx.lineWidth = size * 0.1;
+    ctx.strokeStyle = '#1b1336';
+    ctx.strokeText(label, w / 2, h * 0.46);
+    ctx.fillStyle = UI.gold;
+    ctx.fillText(label, w / 2, h * 0.46);
+    ctx.restore();
   }
 
   private drawPerfOverlay(
@@ -151,10 +200,10 @@ export class GameRenderer {
     ctx.stroke();
 
     ctx.fillStyle = '#4ade80';
-    ctx.font = '700 11.5px monospace';
+    ctx.font = '700 11.5px Lato, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(
-      `FPS: ${Math.round(this.fpsSmooth)} | 120Hz Fizik: ${physMs.toFixed(2)}ms | Blok: ${bodyCount}`,
+      `${Math.round(this.fpsSmooth)} kare/sn   fizik ${physMs.toFixed(2)} ms   ${bodyCount} blok`,
       20,
       window.innerHeight - 24
     );
@@ -294,17 +343,18 @@ export class GameRenderer {
     lw: number,
     lh: number,
     totalLanes: number,
-    alpha: number
+    alpha: number,
+    allLanes: LaneWorld[]
   ): void {
     const maxPpmByWidth = lw / (totalLanes >= 4 ? 15.6 : totalLanes === 3 ? 16.4 : 18.0);
-    const maxPpmByHeight = lh / 27.5;
+    const maxPpmByHeight = lh / 28;
     const ppm = Math.max(16, Math.min(34, Math.min(maxPpmByWidth, maxPpmByHeight)));
 
     const shakeX = lane.screenShake > 0 ? (Math.random() - 0.5) * 10 * lane.screenShake : 0;
     const shakeY = lane.screenShake > 0 ? (Math.random() - 0.5) * 10 * lane.screenShake : 0;
 
     const originX = lx + lw * 0.5 + shakeX;
-    const originY = lh * 0.59 + lane.cameraY * ppm + shakeY;
+    const originY = lh * 0.625 + lane.cameraY * ppm + shakeY;
 
     const toScreenX = (wx: number) => originX + wx * ppm;
     const toScreenY = (wy: number) => originY - wy * ppm;
@@ -330,6 +380,10 @@ export class GameRenderer {
       this.drawRaceLines(ctx, lane, lx, lw, toScreenY);
     } else if (lane.mode === 'endless') {
       this.drawEndlessLines(ctx, lane, lx, lw, toScreenY);
+    }
+
+    if (this.isLocal(lane) && (lane.mode === 'race' || lane.mode === 'endless')) {
+      this.drawRivalHeights(ctx, lane, allLanes, lx, lw, toScreenY);
     }
 
     // 2. Active Piece Holographic Ghost Silhouette & Light Curtain
@@ -382,6 +436,8 @@ export class GameRenderer {
       this.drawFogCurse(ctx, lane, lx, lw, toScreenY, ppm);
     }
 
+    for (const s of lane.sinking) this.drawSinkingBrick(ctx, s, toScreenX, toScreenY, ppm);
+
     // 9. Multi-Layered Shimmering Mystical Sea
     this.drawWater(ctx, lx, lw, lh, toScreenY(PHYSICS.WATER_SURFACE_Y));
 
@@ -403,9 +459,9 @@ export class GameRenderer {
       ctx.lineWidth = 1.6;
       ctx.stroke();
       ctx.fillStyle = '#bbf7d0';
-      ctx.font = '700 11.5px system-ui, sans-serif';
+      ctx.font = '700 11.5px Lato, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`🛡 SON UMUT • ${Math.ceil(lane.comebackTimer)}sn`, lx + lw / 2, py + 17);
+      ctx.fillText(`Son Umut  ${Math.ceil(lane.comebackTimer)} sn`, lx + lw / 2, py + 17);
 
       const sx = toScreenX(0);
       const sy = toScreenY(Math.max(1.5, lane.towerTopY * 0.5));
@@ -430,6 +486,47 @@ export class GameRenderer {
     if (lane.isEliminated || lane.isFinished) {
       this.drawLaneEndBanner(ctx, lane, lx, lw, lh);
     }
+  }
+
+  /** Flags on the player's own lane showing how high each rival tower currently is. */
+  private drawRivalHeights(
+    ctx: CanvasRenderingContext2D,
+    lane: LaneWorld,
+    allLanes: LaneWorld[],
+    lx: number,
+    lw: number,
+    toScreenY: (y: number) => number
+  ): void {
+    ctx.save();
+    ctx.font = `900 12px ${UI.text}`;
+    ctx.textAlign = 'right';
+    let lastY = Infinity;
+    const rivals = allLanes
+      .filter((l) => l !== lane && !l.isEliminated && l.settledTopY > 0.5)
+      .sort((a, b) => a.settledTopY - b.settledTopY);
+    for (const r of rivals) {
+      const y = toScreenY(r.settledTopY);
+      if (y < 100 || y > window.innerHeight - 20) continue;
+      const labelY = Math.min(y, lastY - 20); // keep labels readable when towers are level
+      lastY = labelY;
+      const color = WIZARD_THEMES[r.player.wizardId].primary;
+      const name = this.fitText(ctx, r.player.name, 90);
+      const w = ctx.measureText(name).width + 14;
+      const right = lx + lw - 10;
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(right - w - 7, y);
+      ctx.lineTo(right - w, labelY - 8);
+      ctx.lineTo(right, labelY - 8);
+      ctx.lineTo(right, labelY + 9);
+      ctx.lineTo(right - w, labelY + 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#160f2e';
+      ctx.fillText(name, right - 7, labelY + 4.5);
+    }
+    ctx.restore();
   }
 
   private drawEndlessLines(
@@ -464,9 +561,9 @@ export class GameRenderer {
 
       if (!reached) {
         ctx.fillStyle = isMajorAnchor ? '#fde047' : '#86efac';
-        ctx.font = '700 10.5px system-ui, sans-serif';
+        ctx.font = '700 10.5px Lato, sans-serif';
         ctx.fillText(
-          isMajorAnchor ? `⚓ ${my}m (+CAN & TEMEL MÜHRÜ)` : `✦ ${my}m (BÜYÜ KUTSAMASI)`,
+          isMajorAnchor ? `${my} m  +1 can` : `${my} m  büyü`,
           lx + 22,
           sy - 5
         );
@@ -488,9 +585,9 @@ export class GameRenderer {
         ctx.setLineDash([]);
 
         ctx.fillStyle = '#fde047';
-        ctx.font = '800 11.5px system-ui, sans-serif';
+        ctx.font = '800 11.5px Lato, sans-serif';
         ctx.textAlign = 'right';
-        ctx.fillText(`👑 REKOR (${lane.endlessBestRecord.toFixed(1)}m)`, lx + lw - 16, ry - 6);
+        ctx.fillText(`Rekorun  ${lane.endlessBestRecord.toFixed(1)} m`, lx + lw - 16, ry - 6);
         ctx.restore();
       }
     }
@@ -910,10 +1007,10 @@ export class GameRenderer {
 
     const deg = ((-beamAngle * 180) / Math.PI).toFixed(1);
     ctx.fillStyle = gaugeColor;
-    ctx.font = '800 11px system-ui, sans-serif';
+    ctx.font = '800 11px Lato, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
-      lane.beamStabilizeTimer > 0 ? `⚓ KİLİTLİ (${deg}°)` : `${Number(deg) > 0 ? '+' : ''}${deg}°`,
+      lane.beamStabilizeTimer > 0 ? 'Kilitli' : `${Math.abs(Number(deg)).toFixed(0)}°`,
       0,
       gaugeR + 14
     );
@@ -1000,7 +1097,7 @@ export class GameRenderer {
       sun: { core: '#fef9c3', rim: '#f59e0b', glow: 'rgba(253, 224, 71, 0.45)' },
       emerald: { core: '#dcfce7', rim: '#22c55e', glow: 'rgba(74, 222, 128, 0.42)' },
       chaos: { core: '#f3e8ff', rim: '#c084fc', glow: 'rgba(192, 132, 252, 0.5)', badge: '×2' },
-      heart: { core: '#ffe4e6', rim: '#fb7185', glow: 'rgba(251, 113, 133, 0.5)', badge: '+♥' },
+      heart: { core: '#ffe4e6', rim: '#fb7185', glow: 'rgba(251, 113, 133, 0.5)', badge: '+1' },
     };
 
     for (const cr of lane.crystals) {
@@ -1055,7 +1152,7 @@ export class GameRenderer {
 
       if (pal.badge) {
         ctx.fillStyle = '#ffffff';
-        ctx.font = '800 10px system-ui, sans-serif';
+        ctx.font = '800 10px Lato, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(pal.badge, 0, -r * 1.38);
       }
@@ -1084,6 +1181,14 @@ export class GameRenderer {
 
     ctx.save();
     ctx.translate(toScreenX(ix), toScreenY(iy));
+    if (brick.squash > 0) {
+      // Touchdown squash: flattens and springs back, anchored near the brick's underside
+      const q = Math.sin(brick.squash * Math.PI) * 0.09;
+      const foot = cellPx * 0.75;
+      ctx.translate(0, foot);
+      ctx.scale(1 + q * 0.6, 1 - q);
+      ctx.translate(0, -foot);
+    }
     ctx.rotate(-iAngle);
 
     // Subtle ground/ambient drop-shadow behind each tetromino for 2.5D pop!
@@ -1190,6 +1295,25 @@ export class GameRenderer {
       }
     }
 
+    ctx.restore();
+  }
+
+  private drawSinkingBrick(
+    ctx: CanvasRenderingContext2D,
+    s: SinkingBrick,
+    toScreenX: (x: number) => number,
+    toScreenY: (y: number) => number,
+    ppm: number
+  ): void {
+    const tile = this.assets.getBlockTile(s.type, s.modifier);
+    const cell = ppm * s.scale;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (s.life / s.maxLife) * 1.4);
+    ctx.translate(toScreenX(s.x), toScreenY(s.y));
+    ctx.rotate(-s.angle);
+    for (const [cx, cy] of s.cells) {
+      ctx.drawImage(tile, cx * cell - cell / 2, -cy * cell - cell / 2, cell, cell);
+    }
     ctx.restore();
   }
 
@@ -1336,9 +1460,9 @@ export class GameRenderer {
     ctx.fillStyle = '#f5d0fe';
     ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.lineWidth = 3.5;
-    ctx.font = '800 12px system-ui, sans-serif';
+    ctx.font = '800 12px Lato, sans-serif';
     ctx.textAlign = 'center';
-    const txt = `⇄ TERS YÖN (${rem.toFixed(1)}s)`;
+    const txt = `Yönler ters  ${Math.ceil(rem)} sn`;
     ctx.strokeText(txt, 0, -ppm * 2.3);
     ctx.fillText(txt, 0, -ppm * 2.3);
     ctx.restore();
@@ -1566,8 +1690,8 @@ export class GameRenderer {
         ctx.fill();
 
         ctx.fillStyle = '#bae6fd';
-        ctx.font = '700 10px system-ui, sans-serif';
-        ctx.fillText('BÜYÜ HATTI', lx + 28, sy - 4);
+        ctx.font = '700 10px Lato, sans-serif';
+        if (lane.nextManaLineY >= my - 0.1) ctx.fillText('Büyü', lx + 28, sy - 5);
       }
       ctx.restore();
     }
@@ -1629,9 +1753,9 @@ export class GameRenderer {
     }
 
     ctx.fillStyle = '#fef08a';
-    ctx.font = '800 11px system-ui, sans-serif';
+    ctx.font = '800 11px Lato, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`★ BİTİŞ (${lane.raceTargetHeight}m)`, lx + lw - 28, fy - 6);
+    ctx.fillText(`Bitiş  ${lane.raceTargetHeight} m`, lx + lw - 28, fy - 6);
 
     // Dramatic Arcane Sunburst Countdown Dial (while pieces are suspended!)
     if (holding) {
@@ -1663,7 +1787,7 @@ export class GameRenderer {
       ctx.stroke();
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 15px system-ui, sans-serif';
+      ctx.font = '900 15px Lato, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(rem.toFixed(1), cx, cy);
@@ -1724,20 +1848,20 @@ export class GameRenderer {
     }
 
     ctx.fillStyle = color;
-    ctx.font = '700 11.5px system-ui, sans-serif';
+    ctx.font = '700 11.5px Lato, sans-serif';
     ctx.textAlign = 'left';
     const statusLabel = lane.laserZapping
-      ? '🔥 LAZER YAKIYOR!'
+      ? 'Lazer yakıyor'
       : lowering
-        ? `⬇ LAZER İNİYOR (${lane.laserY.toFixed(1)})`
+        ? 'Lazer alçalıyor'
         : lane.laserWarning
-          ? '⚠ YANMA SINIRINDA!'
-          : `LAZER • ${Math.round(lane.laserY)} BLOK (Düşen: -1 Blok)`;
+          ? 'Sınırdasın!'
+          : `Lazer sınırı  ${Math.round(lane.laserY)} blok`;
     ctx.fillText(statusLabel, lx + 30, ly - 8);
 
     if (lane.puzzleLevel && lw > 880) {
       ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
-      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.font = '600 11px Lato, sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(lane.puzzleLevel.subtitle, lx + lw - 30, ly - 8);
     }
@@ -1992,18 +2116,22 @@ export class GameRenderer {
       const sx = toScreenX(pop.x);
       const sy = toScreenY(pop.y);
 
-      ctx.font = '800 15px system-ui, sans-serif';
-      ctx.strokeStyle = 'rgba(11, 15, 33, 0.92)';
-      ctx.lineWidth = 4.2;
+      // Pops in slightly oversized, then settles
+      const pop01 = Math.min(1, (pop.maxLife - pop.life) / 0.16);
+      ctx.lineJoin = 'round';
+      ctx.font = `700 ${(19 * (1.35 - 0.35 * pop01)).toFixed(1)}px ${UI.title}`;
+      ctx.strokeStyle = 'rgba(27, 19, 54, 0.95)';
+      ctx.lineWidth = 5;
       ctx.strokeText(pop.text, sx, sy);
       ctx.fillStyle = pop.color;
       ctx.fillText(pop.text, sx, sy);
 
       if (pop.subtext) {
-        ctx.font = '600 11px system-ui, sans-serif';
-        ctx.strokeText(pop.subtext, sx, sy + 15);
+        ctx.font = `700 12.5px ${UI.text}`;
+        ctx.lineWidth = 4;
+        ctx.strokeText(pop.subtext, sx, sy + 17);
         ctx.fillStyle = '#e2e8f0';
-        ctx.fillText(pop.subtext, sx, sy + 15);
+        ctx.fillText(pop.subtext, sx, sy + 17);
       }
     }
     ctx.restore();
@@ -2017,213 +2145,243 @@ export class GameRenderer {
     lw: number,
     totalLanes: number
   ): void {
-    const compact = totalLanes >= 3 || lw < 390;
-    const pad = compact ? 8 : 14;
-    const cardW = Math.min(lw - pad * 2, 475);
+    const local = this.isLocal(lane);
+    const compact = lw < 400;
+    const pad = compact ? 6 : 12;
+    const cardW = Math.min(lw - pad * 2, 500);
     const cardX = lx + (lw - cardW) * 0.5;
     const cardY = 10;
-    const cardH = compact ? 76 : 82;
+    const cardH = compact ? 66 : 78;
+    const slot = compact ? 36 : 46;
+    const gap = compact ? 5 : 7;
 
     ctx.save();
+    ctx.textBaseline = 'alphabetic';
 
-    // Ornate Royal Midnight Fantasy HUD Panel with Dual Border
-    this.roundRect(ctx, cardX, cardY, cardW, cardH, 14);
-    const panelGrad = ctx.createLinearGradient(0, cardY, 0, cardY + cardH);
-    panelGrad.addColorStop(0, 'rgba(15, 21, 46, 0.88)');
-    panelGrad.addColorStop(1, 'rgba(9, 13, 29, 0.92)');
-    ctx.fillStyle = panelGrad;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 4;
+    this.roundRect(ctx, cardX, cardY, cardW, cardH, 12);
+    ctx.fillStyle = UI.panel;
     ctx.fill();
-
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(7, 10, 24, 0.9)';
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = local && totalLanes > 1 ? 2 : 1;
+    ctx.strokeStyle = local && totalLanes > 1 ? UI.gold : UI.line;
     ctx.stroke();
 
-    ctx.lineWidth = 1.6;
-    ctx.strokeStyle = theme.primary;
-    this.roundRect(ctx, cardX + 1.5, cardY + 1.5, cardW - 3, cardH - 3, 12.5);
-    ctx.stroke();
+    // Slots, laid out from the right edge: spells, next pieces, pocket
+    const slotY = cardY + cardH - slot - (compact ? 8 : 9);
+    let right = cardX + cardW - (compact ? 8 : 11);
+    const caption = (text: string, cx: number) => {
+      ctx.fillStyle = UI.muted;
+      ctx.font = `700 ${compact ? 9.5 : 10.5}px ${UI.text}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(text, cx, slotY - 5);
+    };
 
-    // Colored top accent bar inside card
-    ctx.fillStyle = theme.primary;
-    this.roundRect(ctx, cardX + 14, cardY + 1, 44, 3, 1.5);
-    ctx.fill();
+    const scheme = lane.player.controlScheme;
+    if (lane.mode !== 'puzzle') {
+      const key = !local ? '' : scheme === 'p1_wasd' ? 'F' : scheme === 'p2_arrows' ? 'Shift' : 'R';
+      right -= slot;
+      this.drawSpellSlot(ctx, right, slotY, slot, lane.darkSpell, 'dark', key);
+      if (!compact) caption('Lanet', right + slot / 2);
+      right -= gap;
+    }
+    right -= slot;
+    this.drawSpellSlot(
+      ctx,
+      right,
+      slotY,
+      slot,
+      lane.lightSpell,
+      'light',
+      !local ? '' : scheme === 'p2_arrows' ? 'Enter' : 'E'
+    );
+    if (!compact) caption('Büyü', right + slot / 2);
+    right -= gap * 1.6;
 
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = compact ? '800 13px system-ui, sans-serif' : '800 15px system-ui, sans-serif';
+    const nextCount = compact ? 1 : 2;
+    const nextW = compact ? slot : 74;
+    right -= nextW;
+    this.drawWell(ctx, right, slotY, nextW, slot);
+    for (let p = 0; p < Math.min(nextCount, lane.nextPieces.length); p++) {
+      const cx = compact ? right + nextW / 2 : right + (p === 0 ? 24 : 56);
+      this.drawMiniTetromino(
+        ctx,
+        lane.nextPieces[p],
+        cx,
+        slotY + slot / 2 + 2,
+        p === 0 ? (compact ? 7 : 8.6) : 5.6
+      );
+    }
+    if (!compact) caption('Sıradaki', right + nextW / 2);
+
+    if (!compact && local) {
+      right -= gap + slot;
+      this.drawWell(ctx, right, slotY, slot, slot);
+      if (lane.holdType) {
+        this.drawMiniTetromino(ctx, lane.holdType, right + slot / 2, slotY + slot / 2 - 2, 8);
+      }
+      this.drawKeyCap(ctx, right + slot, slotY + slot, scheme === 'p2_arrows' ? 'L' : 'C');
+      caption('Cep', right + slot / 2);
+    }
+
+    // Name and match progress on the left
+    const tx = cardX + (compact ? 11 : 16);
+    const textW = right - tx - 8;
     ctx.textAlign = 'left';
-    ctx.fillText(lane.player.name, cardX + 14, cardY + 23);
+    ctx.fillStyle = theme.primary;
+    ctx.beginPath();
+    ctx.arc(tx + 4, cardY + (compact ? 16 : 19), 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = UI.cream;
+    ctx.font = `900 ${compact ? 13 : 15}px ${UI.text}`;
+    ctx.fillText(
+      this.fitText(ctx, lane.player.name, textW - 14),
+      tx + 14,
+      cardY + (compact ? 20 : 24)
+    );
 
-    ctx.font = compact ? '600 11.5px system-ui, sans-serif' : '700 12px system-ui, sans-serif';
-    if (lane.mode === 'race') {
-      const pct = Math.min(100, Math.round((lane.settledTopY / lane.raceTargetHeight) * 100));
-      ctx.fillStyle = '#fde047';
-      const label = compact
-        ? `${lane.settledTopY.toFixed(1)}m / ${lane.raceTargetHeight}m (${pct}%)`
-        : `Yükseklik: ${lane.settledTopY.toFixed(1)}m / ${lane.raceTargetHeight}m (${pct}%)`;
-      ctx.fillText(label, cardX + 14, cardY + 43);
-
-      // Subtle progress bar under Race height!
-      const barW = compact ? 110 : 155;
-      this.roundRect(ctx, cardX + 14, cardY + 51, barW, 5, 2.5);
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
+    const valueY = cardY + (compact ? 41 : 51);
+    const big = (value: string, rest: string, color: string) => {
+      ctx.font = `700 ${compact ? 17 : 22}px ${UI.title}`;
+      ctx.fillStyle = color;
+      ctx.fillText(value, tx, valueY);
+      const w = ctx.measureText(value).width;
+      ctx.font = `700 ${compact ? 11 : 13}px ${UI.text}`;
+      ctx.fillStyle = UI.muted;
+      // A cut-off label reads as a glitch: on narrow lanes keep only the short part before '|'
+      const room = textW - w - 5;
+      const full = rest.replace('|', '');
+      const label = ctx.measureText(full).width <= room ? full : rest.split('|')[0].trimEnd();
+      ctx.fillText(this.fitText(ctx, label, room), tx + w + 5, valueY);
+    };
+    const barY = cardY + cardH - (compact ? 14 : 16);
+    const bar = (ratio: number, color: string) => {
+      this.roundRect(ctx, tx, barY, textW, 6, 3);
+      ctx.fillStyle = UI.panelDeep;
       ctx.fill();
-      if (pct > 0) {
-        this.roundRect(ctx, cardX + 14, cardY + 51, Math.max(5, (barW * pct) / 100), 5, 2.5);
-        ctx.fillStyle = lane.finishHoldTimer > 0 ? '#4ade80' : '#fbbf24';
+      const w = Math.max(0, Math.min(1, ratio)) * textW;
+      if (w > 6) {
+        this.roundRect(ctx, tx, barY, w, 6, 3);
+        ctx.fillStyle = color;
         ctx.fill();
       }
-    } else if (lane.mode === 'endless') {
-      const heartsStr =
-        '♥'.repeat(lane.hearts) + '♡'.repeat(Math.max(0, lane.maxHearts - lane.hearts));
-      ctx.fillStyle = '#fde047';
-      ctx.fillText(
-        `İrtifa: ${lane.settledTopY.toFixed(1)}m (Zirve: ${lane.endlessPeakHeight.toFixed(1)}m)`,
-        cardX + 14,
-        cardY + 43
-      );
-      ctx.fillStyle = '#fb7185';
-      ctx.fillText(
-        `${heartsStr}  •  Hız: ${lane.endlessSpeedMultiplier.toFixed(1)}x`,
-        cardX + 14,
-        cardY + 61
-      );
-    } else if (lane.mode === 'survival') {
-      const heartsStr =
-        '♥'.repeat(lane.hearts) + '♡'.repeat(Math.max(0, lane.maxHearts - lane.hearts));
-      ctx.fillStyle = '#fb7185';
-      ctx.fillText(heartsStr, cardX + 14, cardY + 43);
-      ctx.fillStyle = '#cbd5e1';
-      const rem = Math.max(0, lane.survivalQuota - lane.bricksPlaced);
-      ctx.fillText(`Kalan: ${rem} blok`, cardX + 14, cardY + 61);
-    } else if (lane.mode === 'scales') {
-      const heartsStr =
-        '♥'.repeat(lane.hearts) + '♡'.repeat(Math.max(0, lane.maxHearts - lane.hearts));
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillText(
-        `💎 ${lane.crystalsCollected}/${lane.scalesCrystalQuota} • Aşama ${lane.scalesStage}/4`,
-        cardX + 14,
-        cardY + 43
-      );
-      ctx.fillStyle = '#fb7185';
-      ctx.fillText(heartsStr, cardX + 14, cardY + 61);
+    };
+
+    if (lane.mode === 'race') {
+      big(lane.settledTopY.toFixed(1), `|/ ${lane.raceTargetHeight} m`, UI.cream);
+      bar(lane.settledTopY / lane.raceTargetHeight, lane.finishHoldTimer > 0 ? UI.green : UI.gold);
     } else if (lane.mode === 'puzzle') {
       const goal = lane.puzzleLevel?.targetBricks ?? 10;
-      ctx.fillStyle = lane.puzzleScore >= goal ? '#4ade80' : '#38bdf8';
-      ctx.fillText(`Dizilen: ${lane.puzzleScore} blok (Hedef: ${goal})`, cardX + 14, cardY + 43);
-      ctx.fillStyle = lane.bricksLost > 0 ? '#f97316' : '#94a3b8';
-      ctx.font = '500 11px system-ui, sans-serif';
-      ctx.fillText(
-        lane.bricksLost > 0
-          ? `Düşen: ${lane.bricksLost} (Lazer ${lane.laserY.toFixed(1)}m)`
-          : lane.puzzleLevel?.name ?? 'Bulmaca',
-        cardX + 14,
-        cardY + 61
-      );
-    }
-
-    if (lane.activePiece && lane.activePiece.modifier !== 'normal') {
-      const modLabels: Record<string, string> = {
-        stone: 'TAŞ BLOK',
-        ivy_seed: 'SARMAŞIKLI',
-        mini: 'MİNİ BLOK',
-        giant: 'DEV LANET!',
-        ice: 'BUZ BLOK!',
-        no_rotate: 'KİLİTLİ!',
-        meteor: 'METEOR!',
-      };
-      ctx.fillStyle = '#e879f9';
-      ctx.font = '700 10.5px system-ui, sans-serif';
-      if (lane.mode === 'race') {
-        ctx.fillText(modLabels[lane.activePiece.modifier] ?? '', cardX + 14, cardY + 69);
-      }
-    }
-
-    // Hold / Rezerv Cep Slot inside recessed dark well
-    if (!compact && lane.player.isHuman) {
-      const holdX = cardX + cardW - (lane.mode === 'puzzle' ? 162 : 208);
-      this.roundRect(ctx, holdX - 21, cardY + 23, 42, 46, 8);
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
-      ctx.fill();
-
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '700 9.5px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('CEP [C]', holdX, cardY + 18);
-      if (lane.holdType) {
-        this.drawMiniTetromino(ctx, lane.holdType, holdX, cardY + 46, 7.5);
-      } else {
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.3)';
-        ctx.font = '600 11px system-ui, sans-serif';
-        ctx.fillText('—', holdX, cardY + 50);
-      }
-    }
-
-    // Next Pieces Mini-Preview inside recessed dark well
-    const previewCenterX = cardX + cardW - (lane.mode === 'puzzle' ? 98 : compact ? 116 : 144);
-    const wellW = compact ? 42 : 70;
-    this.roundRect(ctx, previewCenterX - wellW / 2, cardY + 23, wellW, 46, 8);
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
-    ctx.fill();
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '700 9.5px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('SIRADAKİ', previewCenterX, cardY + 18);
-
-    const previewCount = compact ? 1 : 2;
-    for (let p = 0; p < Math.min(previewCount, lane.nextPieces.length); p++) {
-      const pType = lane.nextPieces[p];
-      const px = previewCenterX + (p - (previewCount - 1) * 0.5) * 32;
-      const py = cardY + 46;
-      this.drawMiniTetromino(ctx, pType, px, py, p === 0 ? 8.2 : 6.2);
-    }
-
-    // Spell Medallion Slots
-    const slotSize = compact ? 38 : 44;
-    const slotY = cardY + (cardH - slotSize) * 0.5;
-    const lightKey = lane.player.controlScheme === 'p2_arrows' ? 'ENT' : 'E';
-
-    if (lane.mode === 'puzzle') {
-      const ivyX = cardX + cardW - slotSize - 10;
-      this.drawSpellSlot(
-        ctx,
-        ivyX,
-        slotY,
-        slotSize,
-        lane.lightSpell,
-        'light',
-        lane.player.isHuman ? lightKey : 'AI'
-      );
+      const done = lane.puzzleScore >= goal;
+      big(String(lane.puzzleScore), `/ ${goal}| blok`, done ? UI.green : UI.cream);
+      bar(lane.puzzleScore / goal, done ? UI.green : UI.gold);
     } else {
-      const darkX = cardX + cardW - slotSize - 8;
-      const lightX = darkX - slotSize - 6;
-      const darkKey =
-        lane.player.controlScheme === 'p2_arrows'
-          ? 'R-SH'
-          : lane.player.controlScheme === 'p1_wasd'
-            ? 'F'
-            : 'R';
-
-      this.drawSpellSlot(
-        ctx,
-        lightX,
-        slotY,
-        slotSize,
-        lane.lightSpell,
-        'light',
-        lane.player.isHuman ? lightKey : 'AI'
-      );
-      this.drawSpellSlot(
-        ctx,
-        darkX,
-        slotY,
-        slotSize,
-        lane.darkSpell,
-        'dark',
-        lane.player.isHuman ? darkKey : 'AI'
-      );
+      if (lane.mode === 'endless') {
+        big(lane.settledTopY.toFixed(1), `m|   en yüksek ${lane.endlessPeakHeight.toFixed(1)}`, UI.cream);
+      } else if (lane.mode === 'survival') {
+        big(String(Math.max(0, lane.survivalQuota - lane.bricksPlaced)), 'blok kaldı', UI.cream);
+      } else {
+        big(String(lane.crystalsCollected), `/ ${lane.scalesCrystalQuota}| kristal`, UI.cream);
+      }
+      for (let i = 0; i < lane.maxHearts; i++) {
+        this.drawHeart(ctx, tx + 6 + i * (compact ? 14 : 17), barY + 2, compact ? 5.5 : 6.5, i < lane.hearts);
+      }
     }
 
+    // Special state of the piece in play
+    const mod = lane.activePiece?.modifier;
+    const modLabel: Partial<Record<BrickModifier, string>> = {
+      stone: 'Taş blok',
+      ivy_seed: 'Sarmaşıklı blok',
+      mini: 'Mini blok',
+      giant: 'Dev blok',
+      ice: 'Buz blok',
+      no_rotate: 'Döndürülemez',
+      meteor: 'Meteor',
+    };
+    const label = mod ? modLabel[mod] : undefined;
+    if (label) {
+      const cursed = mod === 'giant' || mod === 'ice' || mod === 'no_rotate' || mod === 'meteor';
+      this.drawChip(ctx, lx + lw / 2, cardY + cardH + 8, label, cursed ? '#e9a6ff' : UI.green);
+    }
+
+    ctx.restore();
+  }
+
+  private fitText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let t = text;
+    while (t.length > 1 && ctx.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
+    return `${t.trimEnd()}…`;
+  }
+
+  private drawWell(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+    this.roundRect(ctx, x, y, w, h, 8);
+    ctx.fillStyle = UI.panelDeep;
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = UI.line;
+    ctx.stroke();
+  }
+
+  /** Key hint pinned to the bottom-right corner of a slot. */
+  private drawKeyCap(ctx: CanvasRenderingContext2D, right: number, bottom: number, key: string): void {
+    if (!key) return;
+    ctx.save();
+    ctx.font = `900 10px ${UI.text}`;
+    const w = Math.max(16, ctx.measureText(key).width + 8);
+    this.roundRect(ctx, right - w + 3, bottom - 12, w, 15, 4);
+    ctx.fillStyle = UI.cream;
+    ctx.fill();
+    ctx.fillStyle = '#2a1d4f';
+    ctx.textAlign = 'center';
+    ctx.fillText(key, right - w / 2 + 3, bottom - 0.8);
+    ctx.restore();
+  }
+
+  private drawHeart(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    r: number,
+    full: boolean
+  ): void {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + r);
+    ctx.bezierCurveTo(cx - r * 1.7, cy - r * 0.15, cx - r * 0.85, cy - r * 1.35, cx, cy - r * 0.4);
+    ctx.bezierCurveTo(cx + r * 0.85, cy - r * 1.35, cx + r * 1.7, cy - r * 0.15, cx, cy + r);
+    ctx.closePath();
+    ctx.fillStyle = full ? UI.red : UI.panelDeep;
+    ctx.fill();
+    if (!full) {
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = UI.line;
+      ctx.stroke();
+    }
+  }
+
+  /** Small pill label centred on x. */
+  private drawChip(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    text: string,
+    color: string
+  ): void {
+    ctx.save();
+    ctx.font = `700 12.5px ${UI.text}`;
+    const w = ctx.measureText(text).width + 26;
+    this.roundRect(ctx, x - w / 2, y, w, 24, 12);
+    ctx.fillStyle = UI.panel;
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.fillText(text, x, y + 16.5);
     ctx.restore();
   }
 
@@ -2236,40 +2394,45 @@ export class GameRenderer {
     category: 'light' | 'dark',
     keyLabel: string
   ): void {
-    this.roundRect(ctx, x, y, size, size, 10);
-    ctx.fillStyle = spell
-      ? category === 'light'
-        ? 'rgba(56, 189, 248, 0.22)'
-        : 'rgba(168, 85, 247, 0.25)'
-      : 'rgba(2, 6, 23, 0.6)';
-    ctx.fill();
-    ctx.lineWidth = 1.6;
-    ctx.strokeStyle = spell
-      ? category === 'light'
-        ? '#fbbf24'
-        : '#e879f9'
-      : 'rgba(100, 116, 139, 0.35)';
-    ctx.stroke();
-
+    this.drawWell(ctx, x, y, size, size);
     if (spell) {
-      const icon = this.assets.getSpellIcon(spell);
-      ctx.drawImage(icon, x + 2, y + 2, size - 4, size - 4);
-    } else {
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.32)';
-      ctx.font = '700 13px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(category === 'light' ? '☀' : '☾', x + size / 2, y + size / 2);
-      ctx.textBaseline = 'alphabetic';
+      const color = SPELL_DEFINITIONS[spell].color;
+      ctx.drawImage(this.assets.getSpellIcon(spell), x + 2, y + 2, size - 4, size - 4);
+      this.roundRect(ctx, x, y, size, size, 8);
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.7 + 0.3 * Math.sin(this.time * 4);
+      ctx.strokeStyle = color;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      this.drawKeyCap(ctx, x + size, y + size, keyLabel);
+      return;
     }
-
-    ctx.fillStyle = '#0f172a';
-    this.roundRect(ctx, x + size - 22, y + size - 13, 22, 13, 4);
-    ctx.fill();
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 9px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(keyLabel, x + size - 11, y + size - 3.5);
+    // Empty: a faint sun or crescent shows which kind of magic goes here
+    const cx = x + size / 2;
+    const cy = y + size / 2;
+    const r = size * 0.17;
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = UI.cream;
+    ctx.strokeStyle = UI.cream;
+    ctx.beginPath();
+    if (category === 'light') {
+      ctx.arc(cx, cy, r * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        ctx.moveTo(cx + Math.cos(a) * r * 1.2, cy + Math.sin(a) * r * 1.2);
+        ctx.lineTo(cx + Math.cos(a) * r * 1.6, cy + Math.sin(a) * r * 1.6);
+      }
+      ctx.stroke();
+    } else {
+      ctx.arc(cx, cy, r * 1.3, Math.PI * 0.3, Math.PI * 1.7);
+      ctx.quadraticCurveTo(cx - r * 0.7, cy, cx + Math.cos(Math.PI * 0.3) * r * 1.3, cy + Math.sin(Math.PI * 0.3) * r * 1.3);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawMiniTetromino(
@@ -2300,35 +2463,29 @@ export class GameRenderer {
     lw: number,
     lh: number
   ): void {
+    const cx = lx + lw * 0.5;
+    const cy = lh * 0.44;
     ctx.save();
-    ctx.fillStyle = 'rgba(11, 15, 33, 0.52)';
+    ctx.fillStyle = lane.isFinished ? 'rgba(12, 8, 28, 0.25)' : 'rgba(12, 8, 28, 0.6)';
     ctx.fillRect(lx, 0, lw, lh);
 
-    const bw = Math.min(lw - 28, 295);
-    const bh = 78;
-    const bx = lx + (lw - bw) * 0.5;
-    const by = lh * 0.44;
-
-    this.roundRect(ctx, bx, by, bw, bh, 14);
-    ctx.fillStyle = 'rgba(11, 15, 33, 0.94)';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = lane.isFinished ? '#4ade80' : '#fb7185';
-    ctx.stroke();
-
     ctx.textAlign = 'center';
-    ctx.fillStyle = lane.isFinished ? '#4ade80' : '#fb7185';
-    ctx.font = '800 19px system-ui, sans-serif';
-    ctx.fillText(
-      lane.isFinished ? 'KAZANDI!' : lane.mode === 'puzzle' ? 'LAZER YAKTI!' : 'ELENDİ',
-      lx + lw * 0.5,
-      by + 34
-    );
+    ctx.lineJoin = 'round';
+    ctx.font = `700 ${Math.min(38, lw * 0.11)}px ${UI.title}`;
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = '#1b1336';
+    const title = lane.isFinished ? 'Kazandı!' : 'Elendi';
+    ctx.strokeText(title, cx, cy);
+    ctx.fillStyle = lane.isFinished ? UI.gold : UI.red;
+    ctx.fillText(title, cx, cy);
 
     if (lane.eliminationReason) {
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '500 12px system-ui, sans-serif';
-      ctx.fillText(lane.eliminationReason, lx + lw * 0.5, by + 57);
+      ctx.font = `700 14px ${UI.text}`;
+      ctx.lineWidth = 4;
+      const reason = this.fitText(ctx, lane.eliminationReason, lw - 24);
+      ctx.strokeText(reason, cx, cy + 26);
+      ctx.fillStyle = UI.cream;
+      ctx.fillText(reason, cx, cy + 26);
     }
     ctx.restore();
   }
@@ -2340,47 +2497,13 @@ export class GameRenderer {
     remaining: number,
     color: string
   ): void {
-    ctx.save();
-    const pw = 285;
-    const ph = 30;
-    const px = (w - pw) * 0.5;
-    const py = 100;
-    this.roundRect(ctx, px, py, pw, ph, 15);
-    ctx.fillStyle = 'rgba(11, 15, 33, 0.88)';
-    ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    ctx.fillStyle = color;
-    ctx.font = '700 12px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(`${title} (${Math.ceil(remaining)}sn)`, w * 0.5, py + 19);
-    ctx.restore();
+    this.drawChip(ctx, w * 0.5, window.innerHeight - 40, `${title}  ${Math.ceil(remaining)} sn`, color);
   }
 
   private drawWindIndicator(ctx: CanvasRenderingContext2D, w: number, wind: number): void {
-    const dir = wind > 0 ? 'DOĞU →' : '← BATI';
-    const strength = Math.abs(wind) > 1.8 ? 'Kuvvetli' : 'Hafif';
-    const text = `🌬 Rüzgar: ${dir} (${strength})`;
-
-    ctx.save();
-    const pw = 215;
-    const ph = 28;
-    const px = (w - pw) * 0.5;
-    const py = 100;
-    this.roundRect(ctx, px, py, pw, ph, 14);
-    ctx.fillStyle = 'rgba(11, 15, 33, 0.84)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#bae6fd';
-    ctx.font = '600 12px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(text, w * 0.5, py + 18);
-    ctx.restore();
+    const strength = Math.abs(wind) > 1.8 ? 'Sert rüzgâr' : 'Rüzgâr';
+    const text = wind > 0 ? `${strength}  →` : `←  ${strength}`;
+    this.drawChip(ctx, w * 0.5, window.innerHeight - 40, text, '#bfe6ff');
   }
 
   private roundRect(
