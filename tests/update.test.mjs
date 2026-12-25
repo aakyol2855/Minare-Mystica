@@ -76,6 +76,12 @@ try {
   const { Updater } = await import('../server/update.mjs');
   const u = new Updater(game);
   assert((await u.check()).available, 'Update must be seen');
+  process.env.ARCANE_NO_UPDATE = '1';
+  assert(!(await new Updater(game).check()).available, 'Store installs are updated by the store');
+  delete process.env.ARCANE_NO_UPDATE;
+  fs.chmodSync(game, 0o555);
+  assert(!(await new Updater(game).check()).available, 'A read-only system install must not ask');
+  fs.chmodSync(game, 0o755);
   assert(await u.apply().then(() => false, (e) => /overwritten/.test(e.message)), 'Edited files must not be overwritten');
   assert(fs.readFileSync(path.join(game, 'dist', 'index.html'), 'utf8') === 'kendi değişikliğim', 'Edit must survive');
   git(game, 'commit', '-qam', 'own work');

@@ -1,6 +1,6 @@
 {
   "name": "arcane-towers",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Physics-based wizard tower building game inspired by Tricky Towers — optimized for Linux & Web",
   "type": "module",
   "license": "MIT",

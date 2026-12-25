@@ -28,8 +28,20 @@ export class Updater {
     });
   }
 
+  /** Installed from a software store or system package: that updates the game, so we never ask. */
+  managedByStore() {
+    if (process.env.ARCANE_NO_UPDATE === '1' || process.env.SNAP || fs.existsSync('/.flatpak-info')) return true;
+    try {
+      fs.accessSync(this.dir, fs.constants.W_OK);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
   /** { available, installable, changes[], page } — offline or unknown states count as "nothing new". */
   async check() {
+    if (this.managedByStore()) return NONE;
     if (this.last && Date.now() - this.last.at < CACHE_MS) return this.last.value;
     let value = NONE;
     try {
