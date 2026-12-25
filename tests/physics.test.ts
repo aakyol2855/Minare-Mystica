@@ -1,9 +1,12 @@
+import * as planck from 'planck';
 import { WizardAI } from '../src/ai/WizardAI';
 import { PHYSICS } from '../src/constants';
 import { PUZZLE_LEVELS } from '../src/levels/PuzzleLevels';
 import { buildScalesBeamSegments, buildTerrainSegments } from '../src/levels/TerrainPresets';
 import { LaneWorld } from '../src/physics/LaneWorld';
 import { PlatformSegment, PlayerSlotConfig, TerrainArchetype } from '../src/types';
+
+type PuzzlePieces = (typeof PUZZLE_LEVELS)[number]['pieces'];
 
 function assert(cond: boolean, message: string): void {
   if (!cond) {
@@ -535,6 +538,53 @@ console.log('Touchdown, buffered input and rotation kick...');
   kick.targetX = 0;
   kick.rotate(1);
   assert(kick.targetX === 0.5, 'Rotation must kick to the nearest free column');
+}
+
+console.log('Snug slots and ivy on flat sides...');
+{
+  const start = (pieces: PuzzlePieces) =>
+    new LaneWorld(0, dummyHuman, 'puzzle', 5, {
+      raceTargetHeight: 10,
+      survivalQuota: 10,
+      puzzleLevel: { ...PUZZLE_LEVELS[3], pieces },
+    });
+  const drop = (l: LaneWorld, turns: number, x: number, fast: boolean, ivy = false) => {
+    while (!l.activePiece) l.step(PHYSICS.FIXED_DT);
+    const piece = l.activePiece;
+    if (ivy) piece.modifier = 'ivy_seed';
+    for (let i = 0; i < turns; i++) l.rotate(1);
+    for (let i = 0; i < 40 && Math.abs(l.targetX - x) > 0.01; i++) l.moveHorizontal(x > l.targetX ? 1 : -1, false);
+    l.setFastDrop(fast);
+    for (let i = 0; i < 1500 && l.activePiece === piece; i++) l.step(PHYSICS.FIXED_DT);
+    for (let i = 0; i < 150; i++) l.step(PHYSICS.FIXED_DT);
+    return piece;
+  };
+
+  for (const fast of [false, true]) {
+    for (const neighbour of ['L', 'J'] as const) {
+      for (const shift of [0, 0.01, -0.015, 0.03]) {
+        // I bridges the gap, the neighbour leaves a one-cell slot, and the foot of J belongs in it
+        const l = start(['I', neighbour, 'J', 'O', 'O']);
+        drop(l, 0, -1, fast);
+        const side = drop(l, 2, 3.5, fast).body;
+        side.setPosition(new planck.Vec2(side.getPosition().x + shift, side.getPosition().y));
+        const y = drop(l, 2, 0.5, fast).body.getPosition().y;
+        assert(Math.abs(y - 1.5) < 0.08, `Block must reach the bottom of its slot (${neighbour}, ${shift}, fast=${fast}): y=${y.toFixed(2)}`);
+      }
+    }
+    for (const type of ['J', 'L', 'T', 'S', 'O'] as const) {
+      const l = start(['O', type, 'O', 'O']);
+      drop(l, 0, 3, fast);
+      const ivy = drop(l, 0, type === 'O' ? 5 : 5.5, fast, true);
+      assert(l.bricks.includes(ivy) && l.vineBonds.some((v) => v.brickA === ivy), `Ivy ${type} must grip the flat side (fast=${fast})`);
+      for (let i = 0; i < 360; i++) l.step(PHYSICS.FIXED_DT);
+      assert(ivy.body.getPosition().y > -2.5, `Ivy ${type} must keep holding`);
+    }
+  }
+  // With solid ground below, ivy still lands where the player puts it, next to a wall or not
+  const l = start(['O', 'O', 'O', 'O']);
+  const y = drop(l, 0, 2, false, true).body.getPosition().y;
+  assert(Math.abs(y - 1) < 0.08, `Ivy must not stop beside a wall above the ground: y=${y.toFixed(2)}`);
 }
 
 console.log('✅ ALL V4 INTEGER-GRID, PUZZLE LASER-BURN, ENDLESS & EXTENDED SCALES TESTS PASSED!');

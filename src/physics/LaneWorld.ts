@@ -113,6 +113,13 @@ export interface LaneEvents {
   onLaneEliminated?: (laneId: number, reason: string) => void;
 }
 
+/** Sideways corrections tried when a piece meets the edge of a slot, nearest first (m) */
+const SLOT_NUDGES = [0, 0.02, -0.02, 0.04, -0.04, 0.06, -0.06];
+/** Collision skin of a block (m) */
+const BRICK_SKIN = 0.005;
+/** Gap (m) that ivy still bridges: flush blocks sit 1-3 cm apart */
+const IVY_REACH = 0.06;
+
 export class LaneWorld {
   readonly id: number;
   readonly player: PlayerSlotConfig;
@@ -258,6 +265,11 @@ export class LaneWorld {
   screenShake = 0;
   private ambientTimer = 0;
 
+  /** The piece only brushes the edges of a slot and is guided further down */
+  private slotFit = false;
+  private slotNudge = 0;
+  private probes: { piece: BrickEntity; exact: planck.Polygon[]; slim: planck.Polygon[] } | null = null;
+
   private readonly scratchForce = new planck.Vec2(0, 0);
   private readonly scratchVel = new planck.Vec2(0, 0);
 
@@ -321,6 +333,19 @@ export class LaneWorld {
       const segments = buildTerrainSegments(options.terrain ?? 'varied', seed, mode);
       this.buildStaticPlatforms(segments);
     }
+
+    // The controlled piece slides past walls without friction, so a snug slot cannot hold it up.
+    // Friction comes back as soon as the piece is released.
+    this.world.on('pre-solve', (contact) => {
+      const piece = this.activePiece?.body;
+      if (contact.getFixtureA().getBody() !== piece && contact.getFixtureB().getBody() !== piece) {
+        contact.resetFriction();
+        return;
+      }
+      const wm = contact.getWorldManifold(null);
+      if (wm && Math.abs(wm.normal.x) > 0.6) contact.setFriction(0);
+      else contact.resetFriction();
+    });
 
     this.refillPreviewQueue();
   }
@@ -842,8 +867,12 @@ export class LaneWorld {
     for (const [cx, cy] of cells) {
       const verts = this.createChamferedCellVertices(cx * scale, cy * scale, scale);
       localVertsCache.push(verts);
+      const shape = new planck.Polygon(verts);
+      // The solver keeps polygons apart by their skin. The default (1 cm per side) is wider than the
+      // slip-fit above, so a block in a one-cell slot would be clamped by both neighbours.
+      shape.m_radius = BRICK_SKIN;
       body.createFixture({
-        shape: new planck.Polygon(verts),
+        shape,
         density: controlledDensity,
         friction,
         restitution,
@@ -876,6 +905,8 @@ export class LaneWorld {
     this.targetAngle = 0;
     this.rotationQuarter = 0;
     this.supportTimer = 0;
+    this.slotFit = false;
+    this.slotNudge = 0;
     this.stuckTimer = 0;
     this.lastCheckY = spawnY;
 
@@ -925,7 +956,7 @@ export class LaneWorld {
     }
 
     // Crisp zero-bias servo toward exact 0.5m/0.25m grid targetX!
-    const dx = this.targetX - pos.x;
+    const dx = this.targetX + this.slotNudge - pos.x;
     const vx = Math.max(-18, Math.min(18, dx * 36));
 
     let baseFall = PHYSICS.NORMAL_FALL_SPEED;
@@ -942,7 +973,9 @@ export class LaneWorld {
     }
     // Once the piece is resting on something, stop driving it down at full speed: otherwise a
     // fast drop keeps ramming the tower until the piece locks.
-    if (this.supportTimer > 0) {
+    if (this.slotFit) {
+      fallSpeed = Math.min(fallSpeed, PHYSICS.TOUCHDOWN_SPEED);
+    } else if (this.supportTimer > 0) {
       fallSpeed = Math.min(fallSpeed, PHYSICS.CONTACT_PRESS_SPEED);
     } else if (
       fallSpeed > PHYSICS.TOUCHDOWN_SPEED &&
@@ -992,6 +1025,29 @@ export class LaneWorld {
       }
     }
 
+    if (piece.modifier === 'ivy_seed') {
+      const hold = this.ivyHoldY(piece);
+      const pos = piece.body.getPosition();
+      if (hold !== null && pos.y - hold < 0.04) {
+        piece.body.setPosition(new planck.Vec2(this.targetX, hold));
+        piece.body.setAngle(this.targetAngle);
+        piece.body.setLinearVelocity(new planck.Vec2(0, 0));
+        this.releaseActivePiece(piece, false);
+        return;
+      }
+    }
+
+    // Touching something is not the same as standing on it. While the way down is open the piece
+    // only brushes the edges of a slot, so it keeps sinking instead of locking half way.
+    const touching = hasUpwardSupport || hasLateralWall;
+    const nudge = touching && this.stuckTimer < 0.16 ? this.findWayDown(piece) : null;
+    this.slotFit = nudge !== null;
+    this.slotNudge = nudge ?? 0;
+    if (this.slotFit) {
+      this.supportTimer = 0;
+      return;
+    }
+
     if (hasUpwardSupport) {
       this.supportTimer += dt;
       const lockThreshold = this.fastDropping ? 0.038 : 0.07;
@@ -1013,6 +1069,74 @@ export class LaneWorld {
     }
   }
 
+  /** Slightly narrower copies of the piece's cells: neighbours a few millimetres off still count as a slot. */
+  private slotProbes(piece: BrickEntity, half: number): planck.Polygon[] {
+    return piece.cells.map(([cx, cy]) => {
+      const s = piece.scale;
+      return new planck.Polygon([
+        new planck.Vec2((cx - half) * s, (cy - half) * s),
+        new planck.Vec2((cx + half) * s, (cy - half) * s),
+        new planck.Vec2((cx + half) * s, (cy + half) * s),
+        new planck.Vec2((cx - half) * s, (cy + half) * s),
+      ]);
+    });
+  }
+
+  /** Sideways correction (m) with which the piece can sink further, or null when it really rests. */
+  private findWayDown(piece: BrickEntity): number | null {
+    const pos = piece.body.getPosition();
+    if (Math.abs(this.targetAngle - piece.body.getAngle()) > 0.12) return null;
+    if (Math.abs(this.targetX - pos.x) > 0.15) return null;
+    if (this.probes?.piece !== piece) {
+      this.probes = { piece, exact: this.slotProbes(piece, 0.49), slim: this.slotProbes(piece, 0.465) };
+    }
+    for (const shapes of [this.probes.exact, this.probes.slim]) {
+      for (const dx of SLOT_NUDGES) {
+        // 9 cm down: clearly deeper than the few millimetres a resting piece presses into its support
+        if (!this.shapesOverlapAt(piece, shapes, this.targetX + dx, pos.y - 0.09, this.targetAngle)) return dx;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Height at which an ivy piece grabs a flat side beside it, or null when it has solid ground below.
+   * It takes the first row where a whole cell lies flush; with fast drop held it goes to the lowest one.
+   */
+  private ivyHoldY(piece: BrickEntity): number | null {
+    if (piece.scale !== 1 || this.scalesBeamBody || this.landingY() !== null) return null;
+    const pos = piece.body.getPosition();
+    const cos = Math.cos(this.targetAngle);
+    const sin = Math.sin(this.targetAngle);
+    let best: number | null = null;
+    const offer = (cellX: number, cellY: number, x: number, y: number) => {
+      const gap = Math.abs(cellX - x);
+      if (gap < 0.9 || gap > 1.1) return;
+      const holdY = pos.y + (y - cellY);
+      if (holdY > pos.y + 0.02 || holdY < PHYSICS.WATER_SURFACE_Y + 0.6) return;
+      if (best === null || (this.fastDropping ? holdY < best : holdY > best)) best = holdY;
+    };
+    for (const [cx, cy] of piece.cells) {
+      const cellX = this.targetX + cx * cos - cy * sin;
+      const cellY = pos.y + cx * sin + cy * cos;
+      for (const b of this.bricks) {
+        if (b.isActive || b.scale !== 1) continue;
+        for (const [ox, oy] of b.cells) {
+          const p = b.body.getWorldPoint(new planck.Vec2(ox, oy));
+          offer(cellX, cellY, p.x, p.y);
+        }
+      }
+      for (const seg of this.platforms) {
+        if (seg.angle) continue;
+        for (let row = seg.y - 0.5; row > seg.y - seg.height; row--) {
+          offer(cellX, cellY, seg.x - seg.width / 2 + 0.5, row);
+          offer(cellX, cellY, seg.x + seg.width / 2 - 0.5, row);
+        }
+      }
+    }
+    return best;
+  }
+
   private releaseActivePiece(piece: BrickEntity, interlockedInNotch: boolean): void {
     if (!piece.isActive) return;
     piece.isActive = false;
@@ -1031,8 +1155,9 @@ export class LaneWorld {
 
     // Precision grid-lock on release if piece is within 3cm of targetX (ensures 0.00m flush fit against teeth!)
     const pos = body.getPosition();
-    if (Math.abs(this.targetX - pos.x) < 0.032) {
-      body.setPosition(new planck.Vec2(this.targetX, pos.y));
+    const restX = this.targetX + this.slotNudge;
+    if (Math.abs(restX - pos.x) < 0.032) {
+      body.setPosition(new planck.Vec2(restX, pos.y));
     }
     if (Math.abs(this.targetAngle - body.getAngle()) < 0.085) {
       body.setAngle(this.targetAngle);
@@ -1096,6 +1221,13 @@ export class LaneWorld {
   }
 
   computeGhostDropY(): number | null {
+    const landing = this.landingY();
+    if (landing !== null || this.activePiece?.modifier !== 'ivy_seed') return landing;
+    return this.ivyHoldY(this.activePiece);
+  }
+
+  /** Where the piece comes to rest on something solid, or null when only the sea is below. */
+  private landingY(): number | null {
     const piece = this.activePiece;
     if (!piece) return null;
 
@@ -1199,24 +1331,30 @@ export class LaneWorld {
     const posA = brick.body.getPosition();
     const candidates: Array<{ other: BrickEntity | null; bodyB: planck.Body; dist: number }> = [];
 
-    for (let ce = brick.body.getContactList(); ce; ce = ce.next ?? null) {
-      if (!ce.contact.isTouching() || !ce.other) continue;
-      const ud = ce.other.getUserData() as { kind?: string; entity?: BrickEntity } | null;
-      if (ud?.kind === 'brick' && ud.entity && !ud.entity.isActive) {
-        candidates.push({ other: ud.entity, bodyB: ce.other, dist: 0 });
-      } else if (ud?.kind === 'platform') {
-        candidates.push({ other: null, bodyB: ce.other, dist: 0.01 });
-      }
-    }
-
-    if (candidates.length === 0) {
-      for (const other of this.bricks) {
-        if (other === brick || other.isActive) continue;
-        const d = planck.Vec2.distance(posA, other.body.getPosition());
-        if (d < 2.2 * brick.scale) {
-          candidates.push({ other, bodyB: other.body, dist: d });
-        }
-      }
+    // Everything the brick lies against, on any side. Contacts alone miss flush neighbours, because
+    // blocks are a few millimetres narrower than their grid cell.
+    const xf = brick.body.getTransform();
+    for (let f = brick.body.getFixtureList(); f; f = f.getNext()) {
+      const shape = f.getShape();
+      shape.computeAABB(this.dashAabb, xf, 0);
+      this.dashAabb.lowerBound.x -= IVY_REACH;
+      this.dashAabb.lowerBound.y -= IVY_REACH;
+      this.dashAabb.upperBound.x += IVY_REACH;
+      this.dashAabb.upperBound.y += IVY_REACH;
+      this.world.queryAABB(this.dashAabb, (other) => {
+        const bodyB = other.getBody();
+        if (bodyB === brick.body || other.isSensor()) return true;
+        const ud = bodyB.getUserData() as { kind?: string; entity?: BrickEntity } | null;
+        const isBrick = ud?.kind === 'brick' && ud.entity && !ud.entity.isActive;
+        if (!isBrick && ud?.kind !== 'platform') return true;
+        if (this.shapeDistance(shape, xf, other) > IVY_REACH) return true;
+        candidates.push(
+          isBrick
+            ? { other: ud.entity!, bodyB, dist: planck.Vec2.distance(posA, bodyB.getPosition()) }
+            : { other: null, bodyB, dist: 0 }
+        );
+        return true;
+      });
     }
 
     candidates.sort((a, b) => a.dist - b.dist);
@@ -1251,7 +1389,7 @@ export class LaneWorld {
         });
         boundCount++;
       }
-      if (boundCount >= 2) break;
+      if (boundCount >= 3) break;
     }
 
     this.spawnLeavesBurst(posA.x, posA.y);
@@ -1872,35 +2010,39 @@ export class LaneWorld {
 
   /** Precise polygon overlap test of the active piece placed at (x, y, angle) against all other solid fixtures. */
   private pieceOverlapsAt(piece: BrickEntity, x: number, y: number, angle: number): boolean {
+    const shapes: planck.Shape[] = [];
+    for (let f = piece.body.getFixtureList(); f; f = f.getNext()) shapes.push(f.getShape());
     // Lift 3cm so a piece resting on a ledge can still slide along it (contact penetration ≈ 5–10mm)
-    const xf = new planck.Transform(new planck.Vec2(x, y + 0.03), angle);
-    const aabb = this.dashAabb;
-    const input = this.dashDistInput;
-    const output = this.dashDistOutput;
-    const cache = this.dashDistCache;
-    input.useRadii = false; // ignore polygon skin radius -> 6mm flush slip-fits are NOT overlaps
-    let hit = false;
+    return this.shapesOverlapAt(piece, shapes, x, y + 0.03, angle);
+  }
 
-    for (let f = piece.body.getFixtureList(); f && !hit; f = f.getNext()) {
-      const shape = f.getShape();
+  private shapesOverlapAt(piece: BrickEntity, shapes: planck.Shape[], x: number, y: number, angle: number): boolean {
+    const xf = new planck.Transform(new planck.Vec2(x, y), angle);
+    const aabb = this.dashAabb;
+    let hit = false;
+    for (const shape of shapes) {
       shape.computeAABB(aabb, xf, 0);
       this.world.queryAABB(aabb, (other) => {
-        const otherBody = other.getBody();
-        if (otherBody === piece.body || other.isSensor()) return true;
-        input.proxyA.set(shape, 0);
-        input.proxyB.set(other.getShape(), 0);
-        input.transformA.setTransform(xf);
-        input.transformB.setTransform(otherBody.getTransform());
-        cache.count = 0;
-        planck.Distance(output, cache, input);
-        if (output.distance < 0.002) {
-          hit = true;
-          return false;
-        }
-        return true;
+        if (other.getBody() === piece.body || other.isSensor()) return true;
+        hit = this.shapeDistance(shape, xf, other) < 0.002;
+        return !hit;
       });
+      if (hit) return true;
     }
-    return hit;
+    return false;
+  }
+
+  /** Distance between the bare polygons; their skin radius is ignored, so 6mm slip-fits are not overlaps. */
+  private shapeDistance(shape: planck.Shape, xf: planck.Transform, other: planck.Fixture): number {
+    const input = this.dashDistInput;
+    input.useRadii = false;
+    input.proxyA.set(shape, 0);
+    input.proxyB.set(other.getShape(), 0);
+    input.transformA.setTransform(xf);
+    input.transformB.setTransform(other.getBody().getTransform());
+    this.dashDistCache.count = 0;
+    planck.Distance(this.dashDistOutput, this.dashDistCache, input);
+    return this.dashDistOutput.distance;
   }
 
   /**
