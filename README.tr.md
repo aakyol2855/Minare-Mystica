@@ -59,11 +59,21 @@ Bir kişi odayı kurar, en fazla üç arkadaşı katılır. Odayı kuranda oyun 
 
 Oyun penceresi açmadan sürekli bir sunucu çalıştırmak için `./start-pvp-server.sh` kullan.
 
+### Oda listesi, şifre ve hesaplar
+
+**Arkadaşınla oyna** ekranı açık odaları listeler ve yenile düğmesi vardır. Oda kurarken ad ve şifre verebilirsin. Aynı ağdaki odalar her zaman görünür. İnternetteki odalar, giriş (e-posta veya Google) ve cihazlar arası ilerleme için [`online/`](./online/README.md) klasöründeki küçük sunucu gerekir. Adresini `public/online.json` dosyasına yazıp `npm run build` çalıştır. Adres boşken veya sunucu kapalıyken oyun yerel odalar, davet bağlantısı ve yerel ilerlemeyle çalışmaya devam eder.
+
+## İlerleme ve güncelleme
+
+- Açılan bulmaca adaları, rekorlar, istatistikler ve başarımlar tarayıcıda saklanır. Linux sürümü ayrıca `~/.local/share/arcane-towers/progress.json` dosyasına yazar.
+- Hesapla girince bütün cihazlarındaki ilerleme birleşir.
+- Linux sürümü açılışta depoya bakar ve güncellemeden önce sorar. `git clone` ile alınan kopya kendini günceller, ZIP olarak indirilen kopya indirme sayfasını açar. Kendi commit'in veya elle değiştirdiğin dosyalar varsa üzerine yazılmaz. Node.js yoksa güncelleme denetimi yapılmaz.
+
 ---
 
 ## 🌐 Web Sitenizde veya GitHub Pages'te Yayınlama
 
-Derleme çıktısı (`dist/`) tamamen bağımsız (static, göreli `./` yollu) üretilmiştir. `dist/` klasörünün içeriğini doğrudan sunucunuza yüklemeniz yeterlidir. Çevrimiçi oda kurmak için ayrıca projedeki Node.js sunucusu gerekir.
+Derleme çıktısı (`dist/`) tamamen bağımsız (static, göreli `./` yollu) üretilmiştir. `dist/` klasörünün içeriğini doğrudan sunucunuza yüklemeniz yeterlidir. Oda listesi ve hesaplar için [`online/`](./online/README.md) klasöründeki sunucu gerekir.
 
 ---
 
@@ -72,7 +82,7 @@ Derleme çıktısı (`dist/`) tamamen bağımsız (static, göreli `./` yollu) �
 ```bash
 npm install
 npm run dev     # Geliştirme sunucusu (http://127.0.0.1:5173)
-npm test        # Fizik, girintili zemin ve Kristal Terazisi birim testleri
+npm test        # Fizik, modlar, ilerleme, çevrimiçi maç, sunucu ve güncelleme testleri (Node.js 22.13+)
 npm run build   # Üretim derlemesi (dist/)
 ```
 

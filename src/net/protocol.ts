@@ -70,53 +70,23 @@ export interface RoomMemberInfo {
   isHost: boolean;
 }
 
-export interface RoomStatePayload {
-  roomCode: string;
-  hostId: string;
+export interface RoomSettings {
   mode: GameMode;
   terrain: TerrainArchetype;
   difficulty: MatchConfig['difficulty'];
   puzzleIndex: number;
   windEnabled: boolean;
   fillAi: boolean;
+}
+
+export interface RoomStatePayload extends RoomSettings {
+  roomCode: string;
+  title: string;
+  locked: boolean;
+  hostId: string;
   inMatch: boolean;
   members: RoomMemberInfo[];
 }
-
-export type ClientToServerMessage =
-  | { type: 'hello'; name: string; wizardId: WizardCharacterId }
-  | { type: 'create_room'; name: string; wizardId: WizardCharacterId }
-  | { type: 'join_room'; roomCode: string; name: string; wizardId: WizardCharacterId }
-  | { type: 'quick_match'; name: string; wizardId: WizardCharacterId }
-  | { type: 'leave_room' }
-  | { type: 'set_ready'; ready: boolean }
-  | { type: 'set_wizard'; wizardId: WizardCharacterId }
-  | { type: 'match_finished' }
-  | {
-      type: 'update_room_settings';
-      mode: GameMode;
-      terrain: TerrainArchetype;
-      difficulty: MatchConfig['difficulty'];
-      puzzleIndex: number;
-      windEnabled: boolean;
-      fillAi: boolean;
-    }
-  | { type: 'start_match' }
-  | { type: 'lane_snap'; snap: LaneSnapshot }
-  | { type: 'cast_dark'; fromLaneId: number; toLaneId: number; spell: DarkSpellId; casterName: string }
-  | { type: 'lane_event'; laneId: number; kind: 'win' | 'eliminated'; reason?: string; score?: number }
-  | { type: 'ping'; clientTime: number };
-
-export type ServerToClientMessage =
-  | { type: 'welcome'; peerId: string }
-  | { type: 'room_state'; room: RoomStatePayload }
-  | { type: 'error'; message: string }
-  | { type: 'match_started'; config: MatchConfig; yourPeerId: string }
-  | { type: 'lane_snap'; peerId: string; snap: LaneSnapshot }
-  | { type: 'cast_dark'; fromLaneId: number; toLaneId: number; spell: DarkSpellId; casterName: string }
-  | { type: 'lane_event'; laneId: number; kind: 'win' | 'eliminated'; reason?: string; score?: number }
-  | { type: 'peer_left'; peerId: string }
-  | { type: 'pong'; clientTime: number; serverTime: number };
 
 export function encodeType(t: TetrominoType): number {
   return TETROMINO_TYPES.indexOf(t);

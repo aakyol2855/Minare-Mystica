@@ -97,9 +97,12 @@ export class LanDiscovery {
       rooms: data.rooms.slice(0, 4).map((r) => ({
         address: key,
         code: String(r?.code || '').slice(0, 4),
-        host: String(r?.host || '').slice(0, 20),
+        title: String(r?.title || '').slice(0, 32),
+        host: String(r?.host || '').slice(0, 24),
+        locked: r?.locked === true,
         players: Math.min(4, Math.max(0, Number(r?.players) || 0)),
         mode: String(r?.mode || 'race').slice(0, 12),
+        difficulty: String(r?.difficulty || 'normal').slice(0, 12),
       })),
     });
   }

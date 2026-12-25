@@ -3,7 +3,9 @@ import { DARK_SPELLS, LIGHT_SPELLS, SPELL_DEFINITIONS, WIZARD_THEMES } from './c
 import { GameController, MatchResult } from './game/GameController';
 import { PUZZLE_LEVELS } from './levels/PuzzleLevels';
 import { PvpClient } from './net/PvpClient';
+import { loadService } from './net/service';
 import { LaneWorld } from './physics/LaneWorld';
+import { ProgressStore } from './profile/store';
 import {
   GameMode,
   MatchConfig,
@@ -25,16 +27,19 @@ import {
 } from './ui/content';
 import { FriendsUi } from './ui/friends';
 import { ICONS, MODE_ICONS } from './ui/icons';
+import { ProfileUi } from './ui/profile';
 import { Settings } from './ui/settings';
+import { UpdatePrompt } from './ui/update';
 import { $, el, renderOptions, stepper, toast, wizardPicker, wizardSprite } from './ui/widgets';
 
-type Screen = 'title' | 'play' | 'friends' | 'room' | 'help' | 'settings' | 'pause' | 'end';
+type Screen = 'title' | 'play' | 'friends' | 'room' | 'profile' | 'help' | 'settings' | 'pause' | 'end';
 
 const settings = new Settings();
+const progress = new ProgressStore();
 let screen: Screen | null = null;
 let settingsFrom: Screen = 'title';
 
-const game = new GameController($<HTMLCanvasElement>('game-canvas'), {
+const game = new GameController($<HTMLCanvasElement>('game-canvas'), progress, {
   onPauseChange: (paused) => show(paused ? 'pause' : null),
   onMatchMenu: () => show(screen === 'pause' ? null : 'pause'),
   onMatchEnd: (result) => showResult(result),
@@ -43,14 +48,9 @@ const sprites = (id: WizardCharacterId) => game.assets.getWizardSprite(id, 'idle
 const inMatch = () => game.state === 'playing' || game.state === 'paused';
 
 const pvp = new PvpClient({
-  onStatusChange: (connected) => {
-    if (connected) return;
-    toast('Oda bağlantısı koptu', 'error');
-    game.attachPvpSession(null, '');
-    if (game.state !== 'menu') game.returnToMenu();
-    show('friends');
-  },
-  onError: (msg) => friends.handleError(msg),
+  onDisconnect: () => leaveOnline('Oda bağlantısı koptu'),
+  onKicked: () => leaveOnline('Oda sahibi seni odadan çıkardı'),
+  onError: (code) => friends.handleError(code),
   onPingUpdate: (ms) => friends.handlePing(ms),
   onRoomState: (room) => friends.handleRoom(room),
   onMatchStart: (config, peerId) => {
@@ -67,6 +67,16 @@ const pvp = new PvpClient({
   },
 });
 
+function leaveOnline(message: string): void {
+  toast(message, 'error');
+  void friends.leaveRoom();
+  game.attachPvpSession(null, '');
+  if (game.state !== 'menu') game.returnToMenu();
+  show('friends');
+}
+
+const profile = new ProfileUi(progress, sprites);
+const updates = new UpdatePrompt();
 const friends = new FriendsUi(
   pvp,
   settings,
@@ -82,6 +92,7 @@ const friends = new FriendsUi(
 
 function show(next: Screen | null): void {
   if (screen === 'friends' && next !== 'friends') friends.leaveLobby();
+  if (screen === 'profile' && next !== 'profile') profile.leave();
   screen = next;
   document.querySelectorAll<HTMLElement>('[data-screen]').forEach((node) => {
     node.hidden = node.dataset.screen !== next;
@@ -92,10 +103,13 @@ function show(next: Screen | null): void {
     return;
   }
 
-  if (next === 'title') $('title-wizard').replaceChildren(wizardSprite(sprites, settings.wizard, 330));
-  else if (next === 'play') renderSetup();
+  if (next === 'title') {
+    $('title-wizard').replaceChildren(wizardSprite(sprites, settings.wizard, 330));
+    updates.offer();
+  } else if (next === 'play') renderSetup();
   else if (next === 'friends') void friends.enterLobby();
   else if (next === 'room') friends.enterRoom();
+  else if (next === 'profile') profile.enter();
   else if (next === 'help') renderHelp();
   else if (next === 'settings') renderSettings();
   else if (next === 'pause') {
@@ -105,7 +119,7 @@ function show(next: Screen | null): void {
     $('btn-quit').textContent = game.isOnline ? 'Maçtan ayrıl' : 'Ana menü';
   }
   const first = document.querySelector<HTMLElement>(`[data-screen="${next}"] .btn.primary:not([hidden]):not(:disabled)`);
-  first?.focus({ preventScroll: true });
+  if (!document.querySelector('dialog[open]')) first?.focus({ preventScroll: true });
 }
 
 function goBack(): void {
@@ -114,8 +128,7 @@ function goBack(): void {
     void friends.leaveRoom();
     show('friends');
   } else if (screen === 'pause') resume();
-  else if (screen === 'play' || screen === 'friends' || screen === 'help') {
-    $('create-panel').hidden = false;
+  else if (screen === 'play' || screen === 'friends' || screen === 'profile' || screen === 'help') {
     show('title');
   }
 }
@@ -135,6 +148,7 @@ window.addEventListener(
   (e) => {
     // Esc while playing or paused belongs to the game's own input handler
     if (e.key !== 'Escape' || screen === null || screen === 'end' || screen === 'pause') return;
+    if (document.querySelector('dialog[open]')) return; // the browser closes it
     e.stopPropagation();
     goBack();
   },
@@ -143,6 +157,7 @@ window.addEventListener(
 // Arrow keys walk through the buttons of the current menu
 window.addEventListener('keydown', (e) => {
   if (screen === null || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+  if (document.querySelector('dialog[open]')) return;
   const active = document.activeElement;
   if (active instanceof HTMLInputElement) return;
   const all = [
@@ -204,9 +219,15 @@ function renderSetup(): void {
   wizardPicker($('play-wizards'), sprites, settings.wizard, (wizard) => change({ wizard }));
 }
 
+/** The chosen island; without a choice, the newest one, so nobody starts over from the first. */
+function currentPuzzle(): number {
+  const last = progress.data.puzzle - 1;
+  return settings.puzzle < 0 || settings.puzzle > last ? last : settings.puzzle;
+}
+
 function renderPuzzles(change: (patch: Partial<Settings>) => void): void {
-  const unlocked = game.getUnlockedPuzzleLevel();
-  if (settings.puzzle >= Math.min(unlocked, PUZZLE_LEVELS.length)) settings.puzzle = 0;
+  const unlocked = progress.data.puzzle;
+  const current = currentPuzzle();
   $('btn-unlock-all').hidden = unlocked >= PUZZLE_LEVELS.length;
   $('puzzle-grid').replaceChildren(
     ...PUZZLE_LEVELS.map((lvl, idx) => {
@@ -215,21 +236,19 @@ function renderPuzzles(change: (patch: Partial<Settings>) => void): void {
       b.disabled = idx >= unlocked;
       b.title = lvl.name.replace(/^\d+\.\s*/, '');
       b.setAttribute('aria-label', lvl.name);
-      b.setAttribute('aria-pressed', String(idx === settings.puzzle));
+      b.classList.toggle('solved', progress.data.solved.includes(idx));
+      b.setAttribute('aria-pressed', String(idx === current));
       b.addEventListener('click', () => change({ puzzle: idx }));
       return b;
     })
   );
-  const lvl = PUZZLE_LEVELS[settings.puzzle];
+  const lvl = PUZZLE_LEVELS[current];
   $('mode-desc').textContent = `${lvl.name.replace(/^\d+\.\s*/, '')}: ${lvl.targetBricks} blok diz, lazer ${lvl.laserY} blok yukarıda. ${MODE_INFO.puzzle.desc}`;
 }
 
 $('btn-unlock-all').addEventListener('click', () => {
-  try {
-    localStorage.setItem('arcane_towers_puzzle_unlocked', String(PUZZLE_LEVELS.length));
-  } catch {
-    // ignore
-  }
+  settings.puzzle = currentPuzzle();
+  progress.unlockPuzzles(PUZZLE_LEVELS.length);
   renderSetup();
 });
 
@@ -263,7 +282,7 @@ function buildPlayers(preset: PlayersPreset): PlayerSlotConfig[] {
   return players;
 }
 
-function launchMatch(): void {
+function launchMatch(puzzleIndex = currentPuzzle()): void {
   game.attachPvpSession(null, '');
   const pick = (easy: number, normal: number, hard: number) =>
     settings.difficulty === 'easy' ? easy : settings.difficulty === 'hard' ? hard : normal;
@@ -272,7 +291,7 @@ function launchMatch(): void {
     difficulty: settings.difficulty,
     terrain: settings.terrain,
     players: buildPlayers(settings.players),
-    puzzleIndex: settings.puzzle,
+    puzzleIndex,
     raceTargetHeight: pick(15, 19, 24),
     survivalBrickQuota: pick(40, 55, 75),
     scalesCrystalQuota: pick(18, 26, 36),
@@ -281,7 +300,7 @@ function launchMatch(): void {
   show(null);
   game.startMatch(config);
 }
-$('btn-start').addEventListener('click', launchMatch);
+$('btn-start').addEventListener('click', () => launchMatch());
 
 // ------------------------------------------------------------------ Pause & result
 
@@ -339,7 +358,33 @@ function laneRank(mode: GameMode, lane: LaneWorld): number {
   return mode === 'endless' ? lane.endlessPeakHeight : lane.settledTopY;
 }
 
+/** Adds the match to the player's own record. With two players on one keyboard, it is player one's. */
+function record(result: MatchResult) {
+  const locals = result.allLanes.filter((l) => l.player.isHuman && !l.player.isRemote);
+  const me = locals[0];
+  if (!me) return { won: false, earned: [] };
+  const { mode, winnerLane } = result;
+  const solved = winnerLane && locals.includes(winnerLane) && winnerLane.puzzleTargetReached;
+  const won =
+    mode === 'puzzle' ? Boolean(solved) : winnerLane === me && !(mode === 'endless' && result.allLanes.length === 1);
+  const earned = progress.record({
+    mode,
+    won,
+    online: result.online,
+    difficulty: result.difficulty,
+    wizard: me.player.wizardId,
+    seconds: result.elapsedSeconds,
+    bricks: me.bricksPlaced,
+    height: Math.max(...locals.map((l) => l.endlessPeakHeight)),
+    crystals: me.crystalsCollected,
+    heartsLost: me.bricksLost,
+    puzzleIndex: result.puzzleIndex ?? 0,
+  });
+  return { won, earned };
+}
+
 function showResult(result: MatchResult): void {
+  const { won, earned } = record(result);
   const winner = result.winnerLane;
   const mine = Boolean(winner?.player.isHuman && !winner.player.isRemote);
   const title = $('end-title');
@@ -382,7 +427,17 @@ function showResult(result: MatchResult): void {
   );
 
   const canAdvance =
-    !result.online && result.mode === 'puzzle' && mine && (result.puzzleIndex ?? 0) + 1 < PUZZLE_LEVELS.length;
+    !result.online && result.mode === 'puzzle' && won && (result.puzzleIndex ?? 0) + 1 < PUZZLE_LEVELS.length;
+  $('end-earned').replaceChildren(
+    ...earned.map((a) => {
+      const row = el('div', 'achievement earned');
+      row.innerHTML = ICONS.star;
+      const text = el('div');
+      text.append(el('strong', '', `Yeni başarım: ${a.name}`), el('p', '', a.desc));
+      row.append(text);
+      return row;
+    })
+  );
   $('btn-next').hidden = !canAdvance;
   $('btn-again').textContent = result.online ? 'Odaya dön' : 'Tekrar oyna';
   $('btn-again').classList.toggle('primary', !canAdvance);
@@ -391,8 +446,7 @@ function showResult(result: MatchResult): void {
 }
 
 $('btn-next').addEventListener('click', () => {
-  settings.puzzle = Math.min(settings.puzzle + 1, PUZZLE_LEVELS.length - 1);
-  settings.save();
+  settings.puzzle = Math.min((game.currentConfig?.puzzleIndex ?? 0) + 1, PUZZLE_LEVELS.length - 1);
   launchMatch();
 });
 $('btn-again').addEventListener('click', () => {
@@ -500,16 +554,29 @@ async function boot(): Promise<void> {
       document.fonts.load(f, 'Şğİı')
     )
   ).catch(() => {});
-  await Promise.race([Promise.all([fonts, game.init()]), slow]);
+  const saved = progress.init();
+  const service = loadService().then(async (s) => {
+    await saved;
+    friends.setService(s);
+    profile.setService(s);
+    if (!s) return;
+    progress.online = s.online;
+    // One sign-in covers every game on the site, so the player may arrive already signed in
+    if (s.online.user) void progress.signIn(s.online.user.id);
+    window.addEventListener('online', () => void progress.syncNow());
+  });
+  void updates.check().then(() => {
+    if (screen === 'title') updates.offer();
+  });
+  await Promise.race([Promise.all([fonts, game.init(), saved, service]), slow]);
 
   const params = new URLSearchParams(location.search);
   const invite = params.get('oda');
   if (invite) {
     history.replaceState(null, '', location.pathname);
     show('friends');
-    $('create-panel').hidden = true;
     $<HTMLInputElement>('inp-join').value = invite.toUpperCase().slice(0, 4);
-    (settings.name ? $('join-form').querySelector('button')! : $('inp-name')).focus();
+    (settings.name ? $('btn-join') : $('inp-name')).focus();
     return;
   }
 
@@ -518,8 +585,7 @@ async function boot(): Promise<void> {
     settings.mode = auto;
     settings.terrain = (params.get('terrain') as TerrainArchetype | null) ?? settings.terrain;
     settings.players = (params.get('players') as PlayersPreset | null) ?? settings.players;
-    settings.puzzle = Math.max(0, Math.min(PUZZLE_LEVELS.length - 1, Number(params.get('puzzle')) || 0));
-    launchMatch();
+    launchMatch(Math.max(0, Math.min(PUZZLE_LEVELS.length - 1, Number(params.get('puzzle')) || 0)));
     return;
   }
   show('title');

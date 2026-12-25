@@ -12,6 +12,8 @@ export interface HostInfo {
   app: string;
   /** True only in the game window on the computer running the server */
   canHost: boolean;
+  /** Changes when the server restarts */
+  instance?: string;
   lanUrls?: string[];
   tunnel?: TunnelStatus;
 }
@@ -19,16 +21,28 @@ export interface HostInfo {
 export interface NearbyRoom {
   address: string;
   code: string;
+  title: string;
   host: string;
   players: number;
+  locked: boolean;
   mode: string;
+  difficulty: string;
 }
 
-async function call<T>(path: string, post = false): Promise<T | null> {
+export interface UpdateInfo {
+  available: boolean;
+  /** False for copies downloaded as a ZIP: the player has to fetch the new one from `page` */
+  installable: boolean;
+  changes: string[];
+  page: string;
+}
+
+async function call<T>(path: string, post = false, body?: unknown): Promise<T | null> {
   try {
     const res = await fetch(`./api/${path}`, {
       method: post ? 'POST' : 'GET',
-      headers: post ? { 'X-Arcane': '1' } : undefined,
+      headers: { 'X-Arcane': '1' },
+      body: body === undefined ? undefined : JSON.stringify(body),
       cache: 'no-store',
     });
     if (!res.ok) return null;
@@ -47,6 +61,18 @@ export const hostApi = {
   close: () => call<HostInfo>('host/close', true),
   startTunnel: () => call<HostInfo>('tunnel/start', true),
   stopTunnel: () => call<HostInfo>('tunnel/stop', true),
+  update: () => call<UpdateInfo>('update'),
+  /** Resolves to an error text, or to whether the server restarts by itself. */
+  async installUpdate(): Promise<{ error: string } | { restarting: boolean }> {
+    try {
+      const res = await fetch('./api/update', { method: 'POST', headers: { 'X-Arcane': '1' } });
+      return (await res.json()) as { error: string } | { restarting: boolean };
+    } catch {
+      return { error: 'Oyunun sunucusuna ulaşılamadı.' };
+    }
+  },
+  readProgress: () => call<Record<string, unknown>>('progress'),
+  writeProgress: (profile: string, data: unknown) => call('progress', true, { profile, data }),
   async nearby(): Promise<NearbyRoom[]> {
     return (await call<{ rooms: NearbyRoom[] }>('nearby'))?.rooms ?? [];
   },

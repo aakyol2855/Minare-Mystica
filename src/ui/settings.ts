@@ -14,7 +14,9 @@ export class Settings {
   difficulty: Difficulty = 'normal';
   wind = true;
   fillAi = false;
-  puzzle = 0;
+  /** Chosen island, or -1 to continue with the newest one */
+  puzzle = -1;
+  roomTitle = '';
 
   constructor() {
     let saved: Partial<Settings> = {};
@@ -32,7 +34,7 @@ export class Settings {
     if (has(DIFFICULTY_CHOICES, saved.difficulty)) this.difficulty = saved.difficulty!;
     if (typeof saved.wind === 'boolean') this.wind = saved.wind;
     if (typeof saved.fillAi === 'boolean') this.fillAi = saved.fillAi;
-    if (Number.isInteger(saved.puzzle)) this.puzzle = saved.puzzle!;
+    if (typeof saved.roomTitle === 'string') this.roomTitle = saved.roomTitle.slice(0, 32);
   }
 
   save(): void {

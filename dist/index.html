@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Arcane Towers</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <script type="module" crossorigin src="./bundle/index-D8H05NZ0.js"></script>
-    <link rel="stylesheet" crossorigin href="./bundle/index-Cr9-MTd8.css">
+    <script type="module" crossorigin src="./bundle/index-D1tmzVxX.js"></script>
+    <link rel="stylesheet" crossorigin href="./bundle/index-CEQLhyoy.css">
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
@@ -19,6 +19,7 @@
         <nav class="title-menu">
           <button class="btn primary big" type="button" data-go="play">Oyna</button>
           <button class="btn big" type="button" data-go="friends">Arkadaşınla oyna</button>
+          <button class="btn big" type="button" data-go="profile">Profil</button>
           <button class="btn big" type="button" data-go="help">Nasıl oynanır</button>
           <button class="btn big" type="button" data-go="settings">Ayarlar</button>
         </nav>
@@ -54,22 +55,25 @@
           <label class="field"><span>Adın</span><input id="inp-name" type="text" maxlength="18" autocomplete="off" spellcheck="false" /></label>
           <div class="field"><span>Büyücün</span><div id="friend-wizards" class="wizards"></div></div>
         </section>
-        <section class="panel choice" id="create-panel">
-          <h3>Oda kur</h3>
-          <p id="create-text">Odayı sen aç, arkadaşlarına daveti gönder. Aynı Wi-Fi’da ya da farklı evlerde olmanız fark etmez.</p>
-          <button id="btn-create" class="btn primary" type="button">Oda kur</button>
-        </section>
-        <section class="panel choice">
-          <h3>Odaya katıl</h3>
+        <section class="panel choice rooms-panel">
+          <div class="row-head">
+            <h3>Açık odalar</h3>
+            <button id="btn-refresh" class="btn small refresh" type="button"><span data-icon="refresh"></span>Yenile</button>
+          </div>
+          <div id="rooms" class="rooms"></div>
           <form id="join-form" class="join">
             <input id="inp-join" type="text" autocomplete="off" spellcheck="false" placeholder="Oda kodu veya davet bağlantısı" aria-label="Oda kodu veya davet bağlantısı" />
-            <button class="btn primary" type="submit">Katıl</button>
+            <button id="btn-join" class="btn" type="submit">Katıl</button>
           </form>
-          <div id="nearby-box">
-            <div class="row-head"><span>Aynı ağdaki odalar</span></div>
-            <div id="nearby" class="nearby"></div>
-          </div>
         </section>
+        <form class="panel choice" id="create-form">
+          <h3>Oda kur</h3>
+          <label class="field"><span>Oda adı</span><input id="inp-title" type="text" maxlength="32" autocomplete="off" spellcheck="false" /></label>
+          <label class="field"><span>Şifre (istersen)</span><input id="inp-password" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Boş bırakırsan herkes girebilir" /></label>
+          <div id="create-where"></div>
+          <p id="create-text" class="muted"></p>
+          <button id="btn-create" class="btn primary" type="submit">Oda kur</button>
+        </form>
       </div>
       <p id="friends-status" class="status" role="status"></p>
     </main>
@@ -78,7 +82,7 @@
     <main class="screen" data-screen="room" hidden>
       <header class="bar">
         <button class="back" type="button" data-back data-icon="back" aria-label="Odadan ayrıl"></button>
-        <h2>Oda</h2><strong id="room-code" class="room-code"></strong>
+        <h2 id="room-title">Oda</h2><strong id="room-code" class="room-code"></strong>
         <span id="room-ping" class="ping"></span>
       </header>
       <div class="room">
@@ -95,6 +99,15 @@
         <span id="room-hint" class="status" role="status"></span>
         <button id="btn-ready" class="btn primary big" type="button"></button>
       </footer>
+    </main>
+
+    <!-- Profile -->
+    <main class="screen" data-screen="profile" hidden>
+      <header class="bar"><button class="back" type="button" data-back data-icon="back" aria-label="Geri"></button><h2>Profil</h2></header>
+      <div class="profile">
+        <section class="panel profile-stats" id="profile-stats"></section>
+        <section class="panel account" id="account"></section>
+      </div>
     </main>
 
     <!-- Help -->
@@ -135,6 +148,7 @@
         <h2 id="end-title"></h2>
         <p id="end-subtitle"></p>
         <ol id="end-board" class="board"></ol>
+        <div id="end-earned" class="earned-list"></div>
         <div class="dialog-row">
           <button id="btn-next" class="btn primary" type="button">Sonraki ada</button>
           <button id="btn-again" class="btn primary" type="button"></button>
@@ -142,6 +156,29 @@
         </div>
       </div>
     </div>
+
+    <dialog id="password-dialog" class="panel dialog">
+      <h2>Şifreli oda</h2>
+      <p id="password-room"></p>
+      <form id="password-form" class="account-form">
+        <label class="field"><span>Oda şifresi</span><input id="inp-room-password" type="password" maxlength="64" autocomplete="off" /></label>
+        <p id="password-error" class="status error" role="alert"></p>
+        <div class="dialog-row">
+          <button class="btn primary" type="submit">Katıl</button>
+          <button id="btn-password-cancel" class="btn" type="button">Vazgeç</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="update-dialog" class="panel dialog wide">
+      <h2>Yeni sürüm var</h2>
+      <p id="update-text"></p>
+      <ul id="update-changes" class="changes"></ul>
+      <div class="dialog-row">
+        <button id="btn-update" class="btn primary" type="button">Güncelle</button>
+        <button id="btn-update-later" class="btn" type="button">Sonra</button>
+      </div>
+    </dialog>
 
     <div id="toasts" class="toasts" role="status"></div>
   </body>

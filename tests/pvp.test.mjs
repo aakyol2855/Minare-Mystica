@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Tunnel } from '../server/tunnel.mjs';
+import { PvpClient } from '../src/net/PvpClient.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.resolve(__dirname, '..', 'server', 'pvp-server.mjs');
@@ -28,7 +29,7 @@ function getFreePort() {
 
 async function runPvpIntegrationTest() {
   console.log(
-    '🌐 Testing Live RFC-6455 WebSocket PvP Server (Room Code, Match Start, 20Hz Snap & Spell Relay)...'
+    '🌐 Testing online matches: rooms, passwords, match start, live towers, results...'
   );
   const port = await getFreePort();
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'arcane-test-'));
@@ -51,142 +52,91 @@ async function runPvpIntegrationTest() {
       proc.on('error', reject);
     });
 
-    const url = `ws://127.0.0.1:${port}`;
-    const ws1 = new WebSocket(url);
-    const ws2 = new WebSocket(url);
-
-    const q1 = [];
-    const q2 = [];
-
-    ws1.onmessage = (e) => q1.push(JSON.parse(String(e.data)));
-    ws2.onmessage = (e) => q2.push(JSON.parse(String(e.data)));
-
-    await Promise.all([
-      new Promise((res) => (ws1.onopen = () => res())),
-      new Promise((res) => (ws2.onopen = () => res())),
-    ]);
-
-    const waitMsg = async (queue, pred) => {
-      const t0 = Date.now();
-      while (Date.now() - t0 < 4000) {
-        const idx = queue.findIndex(pred);
-        if (idx >= 0) return queue.splice(idx, 1)[0];
+    // The same client class the game uses, against the server every Linux copy runs
+    const url = `ws://127.0.0.1:${port}/ws`;
+    const settings = {
+      mode: 'survival', terrain: 'classic', difficulty: 'easy', puzzleIndex: 0, windEnabled: true, fillAi: true,
+    };
+    const player = async (name, wizard) => {
+      const log = { events: [], snaps: [], spells: [], left: [], errors: [], room: null, start: null };
+      const client = new PvpClient({
+        onRoomState: (r) => (log.room = r),
+        onError: (c) => log.errors.push(c),
+        onMatchStart: (config) => (log.start = config),
+        onRemoteSnapshot: (from, snap) => log.snaps.push([from, snap]),
+        onRemoteDarkSpell: (from, to, spell) => log.spells.push([from, to, spell]),
+        onRemoteLaneEvent: (lane, kind) => log.events.push(`${lane} ${kind}`),
+        onPeerLeft: (id) => log.left.push(id),
+      });
+      await client.connect(url, name, wizard);
+      return { client, log };
+    };
+    const until = async (fn, what) => {
+      for (let i = 0; i < 250; i++) {
+        const v = fn();
+        if (v) return v;
         await new Promise((r) => setTimeout(r, 15));
       }
-      throw new Error('Timed out waiting for WebSocket message');
+      throw new Error(`PVP TEST FAILED: timed out waiting for ${what}`);
     };
-
-    ws1.send(JSON.stringify({ type: 'hello', name: 'Alaz', wizardId: 'azure' }));
-    ws2.send(JSON.stringify({ type: 'hello', name: 'Kor', wizardId: 'ember' }));
-
-    await waitMsg(q1, (m) => m.type === 'welcome');
-    await waitMsg(q2, (m) => m.type === 'welcome');
-
-    ws1.send(JSON.stringify({ type: 'create_room', name: 'Alaz', wizardId: 'azure' }));
-    const roomCreated = await waitMsg(q1, (m) => m.type === 'room_state');
-    const code = roomCreated.room.roomCode;
-    assert(code.length === 4, `Expected 4-char room code, got ${code}`);
-
-    ws2.send(JSON.stringify({ type: 'join_room', roomCode: code, name: 'Kor', wizardId: 'ember' }));
-    const roomJoined = await waitMsg(
-      q1,
-      (m) => m.type === 'room_state' && m.room.members.length === 2
-    );
-    assert(roomJoined.room.members.length === 2, 'Room must have 2 connected wizards');
+    const a = await player('Alaz', 'azure');
+    const b = await player('Kor', 'azure');
+    a.client.createRoom('Kule gecesi', 'ejder', settings);
+    const room = await until(() => a.log.room, 'room');
+    assert(room.title === 'Kule gecesi' && room.locked, 'Room name and lock');
+    b.client.joinRoom(room.roomCode, 'yanlış');
+    await until(() => b.log.errors.includes('wrong_password'), 'wrong password');
+    b.client.joinRoom(room.roomCode, 'ejder');
+    await until(() => a.log.room.members.length === 2, 'second player');
+    await until(() => new Set(a.log.room.members.map((m) => m.wizardId)).size === 2, 'separate wizards');
 
     // Guests start un-ready; the host cannot start until they confirm
-    ws1.send(JSON.stringify({ type: 'start_match' }));
-    await waitMsg(q1, (m) => m.type === 'error');
-    ws2.send(JSON.stringify({ type: 'set_ready', ready: true }));
-    await waitMsg(q1, (m) => m.type === 'room_state' && m.room.members.every((p) => p.ready));
+    a.client.requestStartMatch();
+    b.client.setReady(true);
+    await until(() => a.log.room.members.every((m) => m.ready), 'ready');
+    assert(!a.log.start, 'The match must wait for everyone');
+    b.client.requestStartMatch();
+    a.client.requestStartMatch();
+    await until(() => a.log.start && b.log.start && b.log.room.inMatch, 'match start');
+    assert(JSON.stringify(a.log.start) === JSON.stringify(b.log.start), 'Both must get the same match');
+    const ais = b.log.start.players.filter((p) => !p.isHuman);
+    assert(ais.length === 2 && ais.every((p) => p.ownerPeerId === a.client.peerId), 'AI towers belong to the host');
 
-    // Empty lanes become AI towers that only the host simulates
-    ws1.send(
-      JSON.stringify({
-        type: 'update_room_settings', mode: 'survival', terrain: 'classic', difficulty: 'easy',
-        puzzleIndex: 0, windEnabled: true, fillAi: true,
-      })
-    );
-    ws1.send(JSON.stringify({ type: 'start_match' }));
-    const start1 = await waitMsg(q1, (m) => m.type === 'match_started');
-    const start2 = await waitMsg(q2, (m) => m.type === 'match_started');
-    assert(
-      start1.config.sharedSeed === start2.config.sharedSeed,
-      'Both PvP peers must receive identical shared deterministic seed'
-    );
+    a.client.sendSnapshot({ laneId: 0, topYQ: 45, bricks: [[1, 0, 0, 100, 0, 100, 0, 2]] });
+    a.client.sendDarkSpell(0, 1, 'vortex', 'Alaz');
+    a.client.sendDarkSpell(1, 0, 'vortex', 'Alaz');
+    await until(() => b.log.snaps.length && b.log.spells.length, 'snapshot and spell');
+    assert(b.log.snaps[0][0] === a.client.peerId && b.log.snaps[0][1].topYQ === 45, 'Snapshot must arrive intact');
 
-    const hostPeer = start1.yourPeerId;
-    const ais = start2.config.players.filter((p) => !p.isHuman);
-    assert(ais.length === 2, 'Empty lanes must be filled with AI');
-    assert(ais.every((p) => p.ownerPeerId === hostPeer), 'AI towers must belong to the host');
+    // Every screen, sender included, must see results in the same order
+    a.client.sendLaneEvent(0, 'eliminated');
+    a.client.sendLaneEvent(1, 'win');
+    b.client.sendLaneEvent(1, 'eliminated');
+    b.client.sendLaneEvent(1, 'win');
+    await until(() => a.log.events.length >= 3 && b.log.events.length >= 3, 'results');
+    assert(JSON.stringify(a.log.events) === JSON.stringify(b.log.events), 'Order must match on both screens');
+    assert(a.log.events.filter((e) => e === '1 win').length === 1, 'Nobody can report for another player');
+    assert(b.log.spells.length === 1, 'Nobody can cast for another player');
 
-    ws1.send(
-      JSON.stringify({
-        type: 'lane_snap',
-        snap: {
-          laneId: 0,
-          t: 100,
-          topYQ: 45,
-          hearts: 3,
-          placed: 4,
-          lost: 0,
-          crystals: 0,
-          stage: 1,
-          laserYQ: 50,
-          holdIdx: -1,
-          nextIdxs: [0, 1],
-          lightIdx: -1,
-          darkIdx: -1,
-          beamAngQ: 0,
-          statusBits: 0,
-          finishTimerQ: 0,
-          targetXQ: 50,
-          targetAngQ: 0,
-          bricks: [[1, 0, 0, 100, 0, 100, 0, 2]],
-        },
-      })
-    );
-    ws1.send(
-      JSON.stringify({
-        type: 'cast_dark',
-        fromLaneId: 0,
-        toLaneId: 1,
-        spell: 'vortex',
-        casterName: 'Alaz',
-      })
-    );
+    // Anything after the end of the match is ignored
+    a.client.notifyMatchFinished();
+    b.client.notifyMatchFinished();
+    await until(() => !b.log.room.inMatch && !b.log.room.members[1].ready, 'back in the room');
+    b.client.sendLaneEvent(1, 'win');
+    b.client.setReady(true);
+    await until(() => a.log.room.members[1].ready, 'second round');
+    assert(a.log.events.length === 3, 'A late win must be ignored');
 
-    const relayedSnap = await waitMsg(q2, (m) => m.type === 'lane_snap');
-    const relayedSpell = await waitMsg(q2, (m) => m.type === 'cast_dark');
-    assert(relayedSnap.snap.topYQ === 45, 'Snapshot must relay intact to remote peer');
-    assert(relayedSpell.spell === 'vortex', 'Dark spell must relay intact to remote peer');
-
-    // Every client, sender included, must see eliminations in the same order
-    ws1.send(JSON.stringify({ type: 'lane_event', laneId: 0, kind: 'eliminated' }));
-    ws2.send(JSON.stringify({ type: 'lane_event', laneId: 1, kind: 'eliminated' }));
-    const order = async (q) => [
-      (await waitMsg(q, (m) => m.type === 'lane_event')).laneId,
-      (await waitMsg(q, (m) => m.type === 'lane_event')).laneId,
-    ];
-    assert(
-      JSON.stringify(await order(q1)) === JSON.stringify(await order(q2)),
-      'Elimination order must match on both screens'
-    );
-
-    // Only the first win counts
-    ws2.send(JSON.stringify({ type: 'lane_event', laneId: 1, kind: 'win' }));
-    await waitMsg(q1, (m) => m.type === 'lane_event' && m.kind === 'win');
-    await waitMsg(q1, (m) => m.type === 'room_state' && m.room.inMatch === false);
-    ws1.send(JSON.stringify({ type: 'lane_event', laneId: 0, kind: 'win' }));
-    ws1.send(JSON.stringify({ type: 'ping', clientTime: 0 }));
-    await waitMsg(q1, (m) => m.type === 'pong');
-    assert(!q1.some((m) => m.type === 'lane_event'), 'A late second win must be ignored');
-
-    // Leaving with a normal close must free the seat
-    ws2.close();
-    await waitMsg(q1, (m) => m.type === 'peer_left');
-    await waitMsg(q1, (m) => m.type === 'room_state' && m.room.members.length === 1);
-    ws1.close();
+    // A player who was waiting inherits the room when everybody else quits mid-match
+    a.client.requestStartMatch();
+    await until(() => b.log.room.inMatch, 'second match');
+    const c = await player('Mira', 'verdant');
+    c.client.joinRoom(room.roomCode, 'ejder');
+    await until(() => c.log.room?.members.length === 3, 'waiting player');
+    b.client.disconnect();
+    a.client.disconnect();
+    await until(() => c.log.left.length === 2 && c.log.room.members.length === 1 && !c.log.room.inMatch, 'room reopened');
+    c.client.disconnect();
 
     // Host controls: only from the host's own window, and only with the game's header
     const base = `http://127.0.0.1:${port}/api`;

@@ -1,0 +1,28 @@
+# sudo cp online.service /etc/systemd/system/ && sudo systemctl enable --now online
+[Unit]
+Description=Oyunlarin ortak cevrimici sunucusu
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=/opt/online
+EnvironmentFile=/opt/online/.env
+Environment=DATA_DIR=/var/lib/online
+ExecStart=/usr/bin/node /opt/online/server.mjs
+Restart=always
+RestartSec=3
+DynamicUser=yes
+StateDirectory=online
+StateDirectoryMode=0700
+# The rest of the site always comes first
+MemoryMax=256M
+CPUQuota=50%
+Nice=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

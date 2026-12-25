@@ -10,6 +10,10 @@ export const ICONS = {
   check: svg('<path d="M5 13l4.5 4.5L19 7" stroke-width="3"/>'),
   crown: svg('<path d="M4 18h16l1-10-5 4-4-7-4 7-5-4z" fill="currentColor" stroke-width="1.5"/>'),
   wifi: svg('<path d="M3 9.5a13 13 0 0 1 18 0M6.5 13a8 8 0 0 1 11 0M10 16.5a3 3 0 0 1 4 0"/><circle cx="12" cy="20" r=".6"/>'),
+  lock: svg('<rect x="5" y="11" width="14" height="9" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  star: svg('<path d="M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.2L12 17.2 6.4 20.2l1.2-6.2L3 9.6l6.3-.8z" fill="currentColor"/>'),
+  refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/>'),
+  close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'),
 };
 

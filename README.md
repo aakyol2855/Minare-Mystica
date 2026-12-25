@@ -101,6 +101,16 @@ One player hosts the room and up to three friends join. The host needs the game 
 
 To keep a server running for others without opening the game window, use `./start-pvp-server.sh`.
 
+### Room list, passwords and accounts
+
+**Arkadaşınla oyna** lists open rooms with a refresh button; when you create one you can give it a name and a password. Rooms on the same network always show up. Rooms over the internet, sign-in (e-mail or Google) and progress shared between devices need the small online service in [`online/`](./online/README.md). Put its address in `public/online.json` and run `npm run build`; while it is empty or unreachable, the game keeps working with local rooms, invite links and local progress.
+
+## Progress and updates
+
+- Unlocked puzzle islands, best scores, statistics and achievements are kept in browser storage. The Linux version also writes them to `~/.local/share/arcane-towers/progress.json`.
+- With an account, progress from all your devices is merged.
+- When the Linux version starts, it checks the repository and asks before updating. A `git clone` updates itself; a downloaded ZIP opens the download page. Copies with their own commits or edited files are never overwritten. Without Node.js there is no update check.
+
 ---
 
 ## 🌐 Deploying to Your Website or GitHub Pages
@@ -109,7 +119,7 @@ The production build (`dist/`) is completely self-contained and uses relative `.
 
 Simply upload the contents of the `dist/` directory to your web server or publish them through GitHub Pages.
 
-No backend is required for playing alone or on one computer. Hosting online rooms needs the bundled Node.js server.
+No backend is required for playing alone or on one computer. The room list and accounts need the service in [`online/`](./online/README.md).
 
 ---
 
@@ -135,7 +145,7 @@ Run the test suite:
 npm test
 ```
 
-Includes unit tests for physics, grooved terrain, and the Crystal Balance game mode.
+Covers physics, game modes, saved progress, online matches, the online service and updates. The online service tests need Node.js 22.13+.
 
 Build the production version:
 

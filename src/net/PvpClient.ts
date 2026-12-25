@@ -1,244 +1,248 @@
-import { DarkSpellId, GameMode, MatchConfig, TerrainArchetype, WizardCharacterId } from '../types';
-import {
-  ClientToServerMessage,
-  LaneSnapshot,
-  RoomStatePayload,
-  ServerToClientMessage,
-} from './protocol';
+import { Online, Room, RoomConnection } from '../../online/sdk.js';
+import { WIZARD_THEMES } from '../constants';
+import { DIFFICULTY_CHOICES, MODE_INFO, TERRAIN_CHOICES } from '../ui/content';
+import { DarkSpellId, GameMode, MatchConfig, PlayerSlotConfig, WizardCharacterId } from '../types';
+import { LaneSnapshot, RoomSettings, RoomStatePayload } from './protocol';
+
+export const GAME_ID = 'arcane-towers';
+const WIZARDS = Object.keys(WIZARD_THEMES) as WizardCharacterId[];
+const AI_NAMES = ['Büyücü Zephyr', 'Kahin Ignis', 'Druid Sylva'];
 
 export interface PvpClientEvents {
-  onStatusChange?: (connected: boolean, info?: string) => void;
-  onRoomState?: (room: RoomStatePayload | null) => void;
-  onError?: (msg: string) => void;
+  onDisconnect?: () => void;
+  onRoomState?: (room: RoomStatePayload) => void;
+  onError?: (code: string) => void;
+  onKicked?: () => void;
   onMatchStart?: (config: MatchConfig, yourPeerId: string) => void;
   onRemoteSnapshot?: (peerId: string, snap: LaneSnapshot) => void;
-  onRemoteDarkSpell?: (
-    fromLaneId: number,
-    toLaneId: number,
-    spell: DarkSpellId,
-    casterName: string
-  ) => void;
-  onRemoteLaneEvent?: (
-    laneId: number,
-    kind: 'win' | 'eliminated',
-    reason?: string,
-    score?: number
-  ) => void;
+  onRemoteDarkSpell?: (fromLaneId: number, toLaneId: number, spell: DarkSpellId, casterName: string) => void;
+  onRemoteLaneEvent?: (laneId: number, kind: 'win' | 'eliminated', reason?: string, score?: number) => void;
   onPeerLeft?: (peerId: string) => void;
   onPingUpdate?: (rttMs: number) => void;
 }
 
+interface LaneEvent {
+  k: 'lane';
+  match: number;
+  laneId: number;
+  kind: 'win' | 'eliminated';
+  reason?: string;
+  score?: number;
+}
+
+/** Settings arrive from another player's computer, so unknown values fall back to defaults. */
+export function cleanSettings(raw: unknown): RoomSettings {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<RoomSettings>;
+  const one = <T>(list: Array<{ value: T }>, v: unknown, fallback: T) => list.find((c) => c.value === v)?.value ?? fallback;
+  return {
+    mode: s.mode && Object.hasOwn(MODE_INFO, s.mode) ? s.mode : 'race',
+    terrain: one(TERRAIN_CHOICES, s.terrain, 'varied'),
+    difficulty: one(DIFFICULTY_CHOICES, s.difficulty, 'normal'),
+    puzzleIndex: Math.max(0, Math.min(99, Math.floor(Number(s.puzzleIndex)) || 0)),
+    windEnabled: s.windEnabled !== false,
+    fillAi: s.fillAi === true,
+  };
+}
+
+/** Arcane Towers' own rules on top of the general room service. */
 export class PvpClient {
-  private ws: WebSocket | null = null;
-  private events: PvpClientEvents;
-  private pingTimer: number | null = null;
-
-  peerId = '';
-  rttMs = 0;
+  private conn = new RoomConnection();
+  private matchId = 0;
+  private lanes: PlayerSlotConfig[] = [];
   currentRoom: RoomStatePayload | null = null;
+  rttMs = 0;
 
-  constructor(events: PvpClientEvents = {}) {
-    this.events = events;
+  constructor(private events: PvpClientEvents = {}) {
+    const c = this.conn;
+    c.onRoom = (room) => this.handleRoom(room);
+    c.onEvent = (data, from) => this.handleEvent(data, from);
+    c.onMessage = (m, from) => {
+      if (m?.k === 'dark' && this.owns(from, m.fromLaneId)) {
+        this.events.onRemoteDarkSpell?.(m.fromLaneId, m.toLaneId, m.spell, String(m.casterName).slice(0, 24));
+      }
+    };
+    c.onLive = (text, from) => {
+      try {
+        this.events.onRemoteSnapshot?.(from, JSON.parse(text) as LaneSnapshot);
+      } catch {
+        // damaged packet; the next one follows in 50 ms
+      }
+    };
+    c.onLeft = (id) => this.events.onPeerLeft?.(id);
+    c.onKicked = () => {
+      this.disconnect();
+      this.events.onKicked?.();
+    };
+    c.onError = (code) => this.events.onError?.(code);
+    c.onPing = (ms) => {
+      this.rttMs = ms;
+      this.events.onPingUpdate?.(ms);
+    };
+    c.onClose = () => {
+      this.currentRoom = null;
+      this.events.onDisconnect?.();
+    };
   }
 
   get isConnected(): boolean {
-    return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+    return this.conn.connected;
+  }
+  get peerId(): string {
+    return this.conn.id;
+  }
+  private get isHost(): boolean {
+    return this.conn.isHost;
   }
 
-  connect(url: string, name: string, wizardId: WizardCharacterId): Promise<void> {
+  /** target: the shared service, or the socket address of a game on the local network */
+  connect(target: Online | string, name: string, wizard: WizardCharacterId): Promise<void> {
     this.disconnect();
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      try {
-        const ws = new WebSocket(url);
-        this.ws = ws;
-
-        ws.onopen = () => {
-          this.send({ type: 'hello', name, wizardId });
-          this.startPingLoop();
-          this.events.onStatusChange?.(true, url);
-        };
-
-        ws.onmessage = (ev) => {
-          try {
-            const msg = JSON.parse(String(ev.data)) as ServerToClientMessage;
-            this.handleMessage(msg);
-            if (msg.type === 'welcome' && !settled) {
-              settled = true;
-              resolve();
-            }
-          } catch {
-            // Ignore malformed packet
-          }
-        };
-
-        ws.onerror = () => {
-          if (!settled) {
-            settled = true;
-            reject(new Error('PvP sunucusuna bağlanılamadı.'));
-          }
-        };
-
-        ws.onclose = () => {
-          // A socket we already replaced or closed on purpose must not reset current state
-          if (this.ws !== ws) return;
-          this.stopPingLoop();
-          this.ws = null;
-          this.currentRoom = null;
-          this.events.onRoomState?.(null);
-          this.events.onStatusChange?.(false);
-          if (!settled) {
-            settled = true;
-            reject(new Error('Bağlantı kapandı.'));
-          }
-        };
-      } catch (err) {
-        reject(err);
-      }
-    });
+    const hello = { name, meta: { wizard } };
+    return typeof target === 'string'
+      ? this.conn.open(target, { game: GAME_ID, ...hello })
+      : target.connect(this.conn, hello);
   }
 
   disconnect(): void {
-    this.stopPingLoop();
-    if (this.ws) {
-      try {
-        this.ws.close();
-      } catch {
-        // ignore
-      }
-      this.ws = null;
-    }
+    this.conn.close();
     this.currentRoom = null;
+    this.matchId = 0;
   }
 
-  createRoom(name: string, wizardId: WizardCharacterId): void {
-    this.send({ type: 'create_room', name, wizardId });
+  createRoom(title: string, password: string, settings: RoomSettings): void {
+    this.conn.create({ title, password: password || undefined, max: 4, settings });
   }
-
-  joinRoom(roomCode: string, name: string, wizardId: WizardCharacterId): void {
-    this.send({
-      type: 'join_room',
-      roomCode: roomCode.trim().toUpperCase(),
-      name,
-      wizardId,
-    });
+  joinRoom(code: string, password?: string): void {
+    this.conn.join(code, password);
   }
-
-  quickMatch(name: string, wizardId: WizardCharacterId): void {
-    this.send({ type: 'quick_match', name, wizardId });
-  }
-
-  leaveRoom(): void {
-    this.send({ type: 'leave_room' });
-    this.currentRoom = null;
-    this.events.onRoomState?.(null);
-  }
-
   setReady(ready: boolean): void {
-    this.send({ type: 'set_ready', ready });
+    this.conn.setMe({ ready });
   }
-
-  setWizard(wizardId: WizardCharacterId): void {
-    this.send({ type: 'set_wizard', wizardId });
+  setWizard(wizard: WizardCharacterId): void {
+    this.conn.setMe({ meta: { wizard } });
   }
-
-  notifyMatchFinished(): void {
-    this.send({ type: 'match_finished' });
+  kick(peerId: string): void {
+    this.conn.kick(peerId);
   }
-
-  updateRoomSettings(settings: {
-    mode: GameMode;
-    terrain: TerrainArchetype;
-    difficulty: MatchConfig['difficulty'];
-    puzzleIndex: number;
-    windEnabled: boolean;
-    fillAi: boolean;
-  }): void {
-    this.send({ type: 'update_room_settings', ...settings });
+  updateRoomSettings(settings: RoomSettings): void {
+    this.conn.setRoom({ settings });
   }
 
   requestStartMatch(): void {
-    this.send({ type: 'start_match' });
+    const room = this.currentRoom;
+    if (!room || !this.isHost || room.inMatch) return;
+    if (room.members.some((m) => !m.ready) || (room.members.length < 2 && !room.fillAi)) return;
+    // The match first: a room marked as playing without one is treated as abandoned (see handleRoom)
+    this.conn.event({ k: 'start', config: buildMatch(room) });
+    this.conn.setRoom({ playing: true });
+  }
+
+  notifyMatchFinished(): void {
+    this.matchId = 0;
+    if (this.isHost) this.conn.setRoom({ playing: false });
   }
 
   sendSnapshot(snap: LaneSnapshot): void {
-    this.send({ type: 'lane_snap', snap });
+    this.conn.live(JSON.stringify(snap));
+  }
+  sendDarkSpell(fromLaneId: number, toLaneId: number, spell: DarkSpellId, casterName: string): void {
+    this.conn.send({ k: 'dark', fromLaneId, toLaneId, spell, casterName });
+  }
+  sendLaneEvent(laneId: number, kind: 'win' | 'eliminated', reason?: string, score?: number): void {
+    this.conn.event({ k: 'lane', match: this.matchId, laneId, kind, reason, score } satisfies LaneEvent);
   }
 
-  sendDarkSpell(
-    fromLaneId: number,
-    toLaneId: number,
-    spell: DarkSpellId,
-    casterName: string
-  ): void {
-    this.send({ type: 'cast_dark', fromLaneId, toLaneId, spell, casterName });
+  private owns(peerId: string, laneId: number): boolean {
+    const p = this.lanes[laneId];
+    return p !== undefined && (p.remotePeerId ?? p.ownerPeerId) === peerId;
   }
 
-  sendLaneEvent(
-    laneId: number,
-    kind: 'win' | 'eliminated',
-    reason?: string,
-    score?: number
-  ): void {
-    this.send({ type: 'lane_event', laneId, kind, reason, score });
-  }
-
-  private send(msg: ClientToServerMessage): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(JSON.stringify(msg));
-  }
-
-  private handleMessage(msg: ServerToClientMessage): void {
-    switch (msg.type) {
-      case 'welcome':
-        this.peerId = msg.peerId;
-        break;
-      case 'room_state':
-        this.currentRoom = msg.room;
-        this.events.onRoomState?.(msg.room);
-        break;
-      case 'error':
-        this.events.onError?.(msg.message);
-        break;
-      case 'match_started':
-        this.events.onMatchStart?.(msg.config, msg.yourPeerId);
-        break;
-      case 'lane_snap':
-        this.events.onRemoteSnapshot?.(msg.peerId, msg.snap);
-        break;
-      case 'cast_dark':
-        this.events.onRemoteDarkSpell?.(msg.fromLaneId, msg.toLaneId, msg.spell, msg.casterName);
-        break;
-      case 'lane_event':
-        this.events.onRemoteLaneEvent?.(msg.laneId, msg.kind, msg.reason, msg.score);
-        break;
-      case 'pong':
-        this.rttMs = Math.max(1, Math.round(performance.now() - msg.clientTime));
-        this.events.onPingUpdate?.(this.rttMs);
-        break;
-      case 'peer_left':
-        this.events.onPeerLeft?.(msg.peerId);
-        break;
-    }
-  }
-
-  private startPingLoop(): void {
-    this.stopPingLoop();
-    const tick = () => {
-      if (this.isConnected) {
-        this.send({ type: 'ping', clientTime: performance.now() });
-      }
+  private handleRoom(room: Room): void {
+    const members = room.members.map((m) => {
+      const wizard = (m.meta as { wizard?: WizardCharacterId } | null)?.wizard;
+      return {
+        peerId: m.id,
+        name: m.name,
+        wizardId: wizard && WIZARDS.includes(wizard) ? wizard : 'azure',
+        ready: m.ready || m.id === room.host,
+        isHost: m.id === room.host,
+      };
+    });
+    this.currentRoom = {
+      roomCode: room.code,
+      title: room.title,
+      locked: room.locked,
+      hostId: room.host,
+      inMatch: room.playing,
+      members,
+      ...cleanSettings(room.settings),
     };
-    tick();
-    if (typeof window !== 'undefined') {
-      this.pingTimer = window.setInterval(tick, 2500);
+    // Two players with the same wizard: whoever came later switches to a free one
+    const at = members.findIndex((m) => m.peerId === this.peerId);
+    const mine = members[at];
+    if (mine && members.slice(0, at).some((m) => m.wizardId === mine.wizardId)) {
+      const free = WIZARDS.find((w) => !members.some((m) => m.wizardId === w));
+      if (free) this.setWizard(free);
     }
+    // Everyone who was playing has left, and we inherited the room while waiting
+    if (room.playing && room.host === this.peerId && !this.matchId) this.conn.setRoom({ playing: false });
+    this.events.onRoomState?.(this.currentRoom);
   }
 
-  private stopPingLoop(): void {
-    if (this.pingTimer !== null) {
-      clearInterval(this.pingTimer);
-      this.pingTimer = null;
+  private handleEvent(
+    data: { k?: string; config?: MatchConfig } & Partial<Omit<LaneEvent, 'k'>>,
+    from: string
+  ): void {
+    if (data?.k === 'start' && data.config && from === this.currentRoom?.hostId) {
+      this.matchId = data.config.sharedSeed ?? 1;
+      this.lanes = data.config.players;
+      this.events.onMatchStart?.(data.config, this.peerId);
+      return;
     }
+    // Only the first win counts, and nothing from an earlier match may leak into this one
+    if (data?.k !== 'lane' || !this.matchId || data.match !== this.matchId) return;
+    if (data.laneId === undefined || !this.owns(from, data.laneId)) return;
+    if (data.kind !== 'win' && data.kind !== 'eliminated') return;
+    const reason = data.reason ? String(data.reason).slice(0, 80) : undefined;
+    this.events.onRemoteLaneEvent?.(data.laneId, data.kind, reason, data.score);
   }
+}
+
+export function buildMatch(room: RoomStatePayload): MatchConfig {
+  const pick = (easy: number, normal: number, hard: number) =>
+    room.difficulty === 'easy' ? easy : room.difficulty === 'hard' ? hard : normal;
+  const players: PlayerSlotConfig[] = room.members.map((m, id) => ({
+    id,
+    name: m.name,
+    isHuman: true,
+    isRemote: true, // each computer turns its own slot into the local player
+    remotePeerId: m.peerId,
+    controlScheme: 'p1_hybrid',
+    wizardId: m.wizardId,
+  }));
+  for (let ai = 0; room.fillAi && players.length < 4; ai++) {
+    players.push({
+      id: players.length,
+      name: AI_NAMES[ai],
+      isHuman: false,
+      isRemote: false,
+      controlScheme: 'ai',
+      wizardId: WIZARDS.find((w) => !players.some((p) => p.wizardId === w)) ?? WIZARDS[players.length],
+      aiDifficulty: room.difficulty,
+      // Only the host simulates AI towers; everyone else mirrors them, so all screens agree
+      ownerPeerId: room.hostId,
+    });
+  }
+  return {
+    mode: room.mode as GameMode,
+    difficulty: room.difficulty,
+    terrain: room.terrain,
+    players,
+    puzzleIndex: room.puzzleIndex,
+    sharedSeed: crypto.getRandomValues(new Uint32Array(1))[0] || 1,
+    raceTargetHeight: pick(15, 19, 24),
+    survivalBrickQuota: pick(40, 55, 75),
+    scalesCrystalQuota: pick(18, 26, 36),
+    windEnabled: room.windEnabled,
+  };
 }

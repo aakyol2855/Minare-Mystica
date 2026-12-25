@@ -6,14 +6,16 @@ import { InputManager } from '../input/InputManager';
 import { PUZZLE_LEVELS } from '../levels/PuzzleLevels';
 import { LaneSnapshot } from '../net/protocol';
 import { PvpClient } from '../net/PvpClient';
+import { ProgressStore } from '../profile/store';
 import { LaneWorld } from '../physics/LaneWorld';
 import { GameRenderer } from '../render/GameRenderer';
-import { DarkSpellId, LightSpellId, MatchConfig } from '../types';
+import { Difficulty, DarkSpellId, LightSpellId, MatchConfig } from '../types';
 
 export interface MatchResult {
   winnerLane: LaneWorld | null;
   mode: MatchConfig['mode'];
   elapsedSeconds: number;
+  difficulty: Difficulty;
   puzzleIndex?: number;
   isNewEndlessRecord?: boolean;
   allLanes: LaneWorld[];
@@ -57,6 +59,7 @@ export class GameController {
 
   constructor(
     canvas: HTMLCanvasElement,
+    private progress: ProgressStore,
     callbacks?: {
       onMatchEnd?: (result: MatchResult) => void;
       onPauseChange?: (paused: boolean) => void;
@@ -230,7 +233,7 @@ export class GameController {
       this.targetWind = puzzleLevel.wind;
     }
 
-    const endlessRecord = this.getEndlessBestRecord();
+    const endlessRecord = this.progress.data.best.endless;
 
     preparedPlayers.forEach((player, idx) => {
       const lane = new LaneWorld(idx, player, config.mode, sharedSeed, {
@@ -489,66 +492,22 @@ export class GameController {
       this.sound.playVictory();
     }
 
-    let isNewEndlessRecord = false;
-    if (this.currentConfig?.mode === 'endless') {
-      const humanBest = Math.max(
-        0,
-        ...this.lanes
-          .filter((l) => l.player.isHuman && !l.player.isRemote)
-          .map((l) => l.endlessPeakHeight)
-      );
-      if (humanBest > this.getEndlessBestRecord()) {
-        isNewEndlessRecord = true;
-        try {
-          localStorage.setItem('arcane_towers_endless_best', humanBest.toFixed(2));
-        } catch {
-          // ignore
-        }
-      }
-    }
-
-    if (
-      this.currentConfig?.mode === 'puzzle' &&
-      winner &&
-      winner.player.isHuman &&
-      !winner.player.isRemote
-    ) {
-      const idx = this.currentConfig.puzzleIndex ?? 0;
-      const unlocked = Math.max(this.getUnlockedPuzzleLevel(), idx + 2);
-      try {
-        localStorage.setItem('arcane_towers_puzzle_unlocked', String(unlocked));
-      } catch {
-        // ignore
-      }
-    }
+    const heights = this.lanes
+      .filter((l) => l.player.isHuman && !l.player.isRemote)
+      .map((l) => l.endlessPeakHeight);
+    const isNewEndlessRecord =
+      this.currentConfig?.mode === 'endless' && Math.max(0, ...heights) > this.progress.data.best.endless;
 
     this.onMatchEnd?.({
       winnerLane: winner,
       mode: this.currentConfig?.mode ?? 'race',
       elapsedSeconds: this.elapsedSeconds,
+      difficulty: this.currentConfig?.difficulty ?? 'normal',
       puzzleIndex: this.currentConfig?.puzzleIndex,
       isNewEndlessRecord,
       allLanes: this.lanes,
       online: this.isOnline,
     });
-  }
-
-  getUnlockedPuzzleLevel(): number {
-    try {
-      const val = Number(localStorage.getItem('arcane_towers_puzzle_unlocked') || '1');
-      return Number.isFinite(val) && val >= 1 ? val : 1;
-    } catch {
-      return 1;
-    }
-  }
-
-  getEndlessBestRecord(): number {
-    try {
-      const val = Number(localStorage.getItem('arcane_towers_endless_best') || '0');
-      return Number.isFinite(val) && val >= 0 ? val : 0;
-    } catch {
-      return 0;
-    }
   }
 
   private updateWind(dt: number): void {

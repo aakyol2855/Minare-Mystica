@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Read completely before running, so an update may replace this file while the game is open
+main() {
+
 GAME_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$GAME_DIR"
 
@@ -52,6 +55,20 @@ find_node() {
   return 1
 }
 
+# Exit code 75 means an update was installed: start the new version on the same address
+run_server() {
+  local child="" code
+  trap '[[ -n "$child" ]] && kill "$child" 2>/dev/null; exit 0' TERM INT
+  trap - EXIT
+  while true; do
+    ARCANE_DESKTOP=1 ARCANE_SUPERVISED=1 "$1" "$GAME_DIR/server/pvp-server.mjs" &
+    child=$!
+    code=0
+    wait "$child" || code=$?
+    [[ "$code" -eq 75 ]] || exit "$code"
+  done
+}
+
 # The game is already open: show it again instead of starting a second server
 if exec 3<>/dev/tcp/127.0.0.1/8787; then
   printf 'GET /api/info HTTP/1.0\r\nHost: 127.0.0.1:8787\r\n\r\n' >&3
@@ -63,7 +80,7 @@ fi 2>/dev/null
 
 if [[ -z "$URL" ]]; then
   if NODE_BIN="$(find_node)"; then
-    ARCANE_DESKTOP=1 "$NODE_BIN" "$GAME_DIR/server/pvp-server.mjs" >"$LOG" 2>&1 &
+    run_server "$NODE_BIN" >"$LOG" 2>&1 &
     SERVER_PID=$!
   elif command -v python3 >/dev/null 2>&1; then
     # Without Node.js everything except hosting a room works. A fixed port keeps saved progress.
@@ -132,3 +149,7 @@ fi
 if [[ -n "$SERVER_PID" ]]; then
   wait "$SERVER_PID"
 fi
+
+}
+main "$@"
+exit
