@@ -168,6 +168,20 @@
       </form>
     </dialog>
 
+    <dialog id="join-dialog" class="panel dialog wide">
+      <h2>Odaya katıl</h2>
+      <p id="join-text"></p>
+      <form id="identity-form" class="account-form">
+        <label id="join-name-field" class="field"><span>Adın</span><input id="join-name" type="text" maxlength="18" autocomplete="off" spellcheck="false" /></label>
+        <div class="field"><span>Büyücünü seç</span><div id="join-wizards" class="wizards"></div></div>
+        <p id="join-error" class="status error" role="alert"></p>
+        <div class="dialog-row">
+          <button id="btn-join-room" class="btn primary" type="submit">Katıl</button>
+          <button id="btn-join-cancel" class="btn" type="button">Vazgeç</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="update-dialog" class="panel dialog wide">
       <h2>Yeni sürüm var</h2>
       <p id="update-text"></p>

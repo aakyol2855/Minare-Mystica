@@ -38,6 +38,8 @@ export class GameController {
   private snapTimer = 0;
   /** Online: eliminations in the order the server confirmed them (identical on every screen) */
   private confirmedOut = new Set<number>();
+  /** Online: lanes whose player disconnected; their score no longer has to be beaten */
+  private forfeited = new Set<number>();
   /** Seconds left of the 3-2-1 intro; lanes are frozen while it runs */
   countdown = 0;
 
@@ -168,10 +170,15 @@ export class GameController {
     for (const lane of this.lanes) {
       if (lane.player.remotePeerId === peerId) name = lane.player.name;
       else if (lane.player.ownerPeerId !== peerId) continue;
-      if (!lane.isEliminated && this.state === 'playing') {
-        this.confirmElimination(lane, 'Bağlantısı koptu');
+      this.forfeited.add(lane.id);
+      if (!this.confirmedOut.has(lane.id)) {
+        lane.isEliminated = true;
+        lane.eliminationReason = 'Bağlantısı koptu';
+        this.confirmedOut.add(lane.id);
       }
     }
+    // Only once all their lanes are out, or an AI that left with its host could be the "last one standing"
+    this.checkEliminationOutcome();
     return name;
   }
 
@@ -212,6 +219,7 @@ export class GameController {
     this.targetWind = 0;
     this.windWaveTimer = 10.0;
     this.confirmedOut.clear();
+    this.forfeited.clear();
     this.countdown = this.isOnline ? 3.6 : 0;
 
     const sharedSeed = (config.sharedSeed ?? (Date.now() ^ 0x9e3779b9)) >>> 0;
@@ -448,19 +456,18 @@ export class GameController {
 
     if (mode === 'puzzle') {
       if (alive.length === 0) {
-        const sorted = [...this.lanes].sort(
-          (a, b) => b.puzzleScore - a.puzzleScore || a.bricksLost - b.bricksLost
-        );
+        const sorted = this.lanes
+          .filter((l) => !this.forfeited.has(l.id))
+          .sort((a, b) => b.puzzleScore - a.puzzleScore || a.bricksLost - b.bricksLost);
         sorted[0].isFinished = true;
         this.finishMatch(sorted[0]);
       } else if (alive.length === 1) {
+        // The last tower keeps building until it beats the finished ones, unless every rival disconnected
         const survivor = alive[0];
-        const maxElimScore = Math.max(
-          0,
-          ...this.lanes.filter((l) => l !== survivor).map((l) => l.puzzleScore)
-        );
+        const rivals = this.lanes.filter((l) => l !== survivor && !this.forfeited.has(l.id));
         const goal = survivor.puzzleLevel?.targetBricks ?? 10;
-        if (survivor.puzzleScore > maxElimScore && survivor.puzzleScore >= goal) {
+        const beaten = rivals.every((l) => survivor.puzzleScore > l.puzzleScore);
+        if (rivals.length === 0 || (beaten && survivor.puzzleScore >= goal)) {
           survivor.isFinished = true;
           this.finishMatch(survivor);
         }
@@ -571,21 +578,8 @@ export class GameController {
       this.updateWind(rawDt);
       this.input.update(rawDt, this.lanes, (caster) => this.castDarkFromHuman(caster));
 
-      if (this.currentConfig?.mode === 'puzzle' && this.lanes.length > 1) {
-        const alive = this.lanes.filter((l) => !l.isEliminated);
-        if (alive.length === 1) {
-          const survivor = alive[0];
-          const maxElimScore = Math.max(
-            0,
-            ...this.lanes.filter((l) => l !== survivor).map((l) => l.puzzleScore)
-          );
-          const goal = survivor.puzzleLevel?.targetBricks ?? 10;
-          if (survivor.puzzleScore > maxElimScore && survivor.puzzleScore >= goal) {
-            survivor.isFinished = true;
-            this.finishMatch(survivor);
-          }
-        }
-      }
+      // A lone puzzle survivor can overtake the finished towers at any moment
+      if (this.currentConfig?.mode === 'puzzle' && this.lanes.length > 1) this.checkEliminationOutcome();
 
       for (const ai of this.ais) {
         ai.update(rawDt, this.lanes);

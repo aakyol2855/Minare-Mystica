@@ -15,6 +15,7 @@ export class RoomConnection {
   id = '';
   room = null;
   onRoom = null; // (room) after every change
+  onPeek = null; // (room) answer to peek()
   onEvent = null; // (data, fromId) same order on every screen, sender included
   onMessage = null; // (data, fromId) from another player
   onLive = null; // (text, fromId) fast updates, may be skipped on slow connections
@@ -80,6 +81,10 @@ export class RoomConnection {
   join(code, password) {
     this.#send({ t: 'join', code, password });
   }
+  /** Asks who is in a room without entering it; refused for the same reasons as join() */
+  peek(code, password) {
+    this.#send({ t: 'peek', code, password });
+  }
   leave() {
     this.#send({ t: 'leave' });
     this.room = null;
@@ -123,6 +128,9 @@ export class RoomConnection {
       case 'room':
         this.room = m.room;
         this.onRoom?.(m.room);
+        break;
+      case 'peek':
+        this.onPeek?.(m.room);
         break;
       case 'event':
         this.onEvent?.(m.data, m.from);

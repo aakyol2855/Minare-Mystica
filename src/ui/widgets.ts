@@ -90,7 +90,8 @@ export function wizardPicker(
   host: HTMLElement,
   source: SpriteSource,
   selected: WizardCharacterId,
-  onPick: (id: WizardCharacterId) => void
+  onPick: (id: WizardCharacterId) => void,
+  taken: WizardCharacterId[] = []
 ): void {
   host.replaceChildren(
     ...(Object.keys(WIZARD_THEMES) as WizardCharacterId[]).map((id) => {
@@ -99,7 +100,9 @@ export function wizardPicker(
       b.type = 'button';
       b.style.setProperty('--wiz', theme.primary);
       b.setAttribute('aria-pressed', String(id === selected));
-      b.append(wizardSprite(source, id, 72), el('span', '', theme.name));
+      b.dataset.wizard = id;
+      b.disabled = taken.includes(id);
+      b.append(wizardSprite(source, id, 72), el('span', '', b.disabled ? 'Alındı' : theme.name));
       b.addEventListener('click', () => onPick(id));
       return b;
     })

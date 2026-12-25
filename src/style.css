@@ -92,6 +92,7 @@ h3 { font-size: 23px; }
 .panel { background: rgba(27, 19, 54, 0.93); border-radius: 16px; padding: 24px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35); }
 .row-head { display: flex; justify-content: space-between; align-items: center; font-weight: 900; margin-bottom: 10px; }
 .muted { color: var(--muted); font-size: 15px; }
+.muted a { color: var(--cream); font-weight: 700; }
 .status { color: var(--muted); font-weight: 700; min-height: 1.45em; }
 .status.error { color: var(--red); }
 
@@ -142,7 +143,9 @@ h3 { font-size: 23px; }
   border-radius: 12px; background: var(--night); color: var(--muted);
   font-weight: 700; font-size: 14px; border: 2px solid transparent;
 }
-.wizard:hover { background: var(--violet-lo); }
+.wizard:hover:not(:disabled) { background: var(--violet-lo); }
+.wizard:disabled { cursor: not-allowed; }
+.wizard:disabled > :first-child { opacity: 0.35; filter: grayscale(1); }
 .wizard[aria-pressed='true'] { border-color: var(--wiz); color: var(--cream); background: var(--violet-lo); }
 
 .puzzle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 8px; }

@@ -13,14 +13,23 @@ import path from 'node:path';
 const START_TIMEOUT_MS = 25000;
 const ADDRESS = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/i;
 
-const LOCAL_BIN = path.join(os.homedir(), '.local', 'bin', 'cloudflared');
-// Desktop shortcuts often start without ~/.local/bin on PATH, so look there as well
-const COMMANDS = ['cloudflared', LOCAL_BIN];
+const WINDOWS = process.platform === 'win32';
+// Desktop shortcuts often start without ~/.local/bin on PATH, and a game that was already open does
+// not see what winget has just added to it, so look in those places as well
+const COMMANDS = WINDOWS
+  ? [
+      'cloudflared',
+      path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'cloudflared', 'cloudflared.exe'),
+      path.join(process.env.ProgramFiles || 'C:\\Program Files', 'cloudflared', 'cloudflared.exe'),
+      path.join(process.env.LOCALAPPDATA || os.homedir(), 'Microsoft', 'WinGet', 'Links', 'cloudflared.exe'),
+    ]
+  : ['cloudflared', path.join(os.homedir(), '.local', 'bin', 'cloudflared')];
 
 const ARCH = { x64: 'amd64', arm64: 'arm64', arm: 'arm', ia32: '386' }[process.arch];
-const INSTALL = ARCH
+const LINUX_INSTALL = ARCH
   ? `mkdir -p ~/.local/bin && curl -fL -o ~/.local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${ARCH} && chmod +x ~/.local/bin/cloudflared`
   : '';
+const INSTALL = WINDOWS ? 'winget install --id Cloudflare.cloudflared' : LINUX_INSTALL;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

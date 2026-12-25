@@ -183,6 +183,11 @@ export class RoomHub {
     if (!peer.game) return this.fail(peer, 'bad_request');
     if (msg.t === 'create') return this.create(peer, msg);
     if (msg.t === 'join') return this.join(peer, msg);
+    if (msg.t === 'peek') {
+      const found = this.admit(peer, msg);
+      if (found) this.tell(peer, { t: 'peek', room: this.describe(found) });
+      return;
+    }
 
     const room = peer.room;
     if (!room) return;
@@ -263,23 +268,33 @@ export class RoomHub {
     this.publish(room);
   }
 
-  join(peer, msg) {
+  /** The room this player may enter, or null after telling them why not. */
+  admit(peer, msg) {
+    const refuse = (code) => {
+      this.fail(peer, code);
+      return null;
+    };
     const room = this.rooms.get(String(msg.code ?? '').toUpperCase());
-    if (!room || room.game !== peer.game) return this.fail(peer, 'not_found');
-    if (room === peer.room) return;
+    if (!room || room.game !== peer.game) return refuse('not_found');
+    if (room === peer.room) return room;
     if (room.password) {
-      if (!msg.password) return this.fail(peer, 'password');
+      if (!msg.password) return refuse('password');
       const now = Date.now();
       const key = `${peer.ip} ${room.code}`;
       let wrong = this.wrongPasswords.get(key);
       if (wrong && now > wrong.until) wrong = undefined;
-      if (wrong && wrong.count >= 8) return this.fail(peer, 'too_many');
+      if (wrong && wrong.count >= 8) return refuse('too_many');
       if (!crypto.timingSafeEqual(room.password, digest(text(msg.password, 64)))) {
         this.wrongPasswords.set(key, { count: (wrong?.count ?? 0) + 1, until: now + 5 * 60000 });
-        return this.fail(peer, 'wrong_password');
+        return refuse('wrong_password');
       }
     }
-    if (room.members.length >= room.max) return this.fail(peer, 'full');
+    return room.members.length >= room.max ? refuse('full') : room;
+  }
+
+  join(peer, msg) {
+    const room = this.admit(peer, msg);
+    if (!room || room === peer.room) return;
     this.leave(peer);
     peer.room = room;
     peer.ready = false;

@@ -99,6 +99,7 @@ Derleme gerekmez. Oyuna kısa bir kimlik seç (küçük harf, rakam, tire), örn
 | Oyun başladı veya bitti | oda sahibi: `oda.setRoom({ playing: true })` |
 | Hazırım, avatar | `oda.setMe({ ready: true, meta: { avatar: 3 } })` |
 | Çok sık giden konum bilgisi | `oda.live(metin)`, yavaş bağlantıda bazıları atlanır |
+| Girmeden önce odadakileri görme (dolu avatarlar) | `oda.peek(kod, sifre)`, yanıtı `oda.onPeek` |
 | Odadan çıkarma | oda sahibi: `oda.kick(oyuncuId)` |
 | Giriş | `online.login()`, `online.register()`, `online.google()` |
 | Kayıt | `online.syncSave(yerel, birlestir)` |

@@ -112,6 +112,13 @@ try {
   b.join(room.code, 'yanlış');
   await until(() => b.error === 'wrong_password', 'wrong password');
   a.setRoom({ state: { skor: 7 } });
+  b.onPeek = (r) => (b.peeked = r);
+  b.error = '';
+  b.peek(room.code);
+  await until(() => b.error === 'password', 'a locked room cannot be looked into');
+  b.peek(room.code, 'gizli');
+  await until(() => b.peeked, 'peek');
+  assert(b.peeked.members.length === 1 && !b.room, 'Looking into a room must not enter it');
   b.join(room.code.toLowerCase(), 'gizli');
   await until(() => b.room?.members.length === 2 && b.state?.skor === 7, 'join with stored state');
   const other = await join(kule, 'Can');

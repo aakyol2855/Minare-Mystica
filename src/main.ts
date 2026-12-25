@@ -573,10 +573,15 @@ async function boot(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const invite = params.get('oda');
   if (invite) {
+    const link = location.href;
     history.replaceState(null, '', location.pathname);
     show('friends');
+    // Stays in the box, so a failed attempt can be repeated
     $<HTMLInputElement>('inp-join').value = invite.toUpperCase().slice(0, 4);
-    (settings.name ? $('btn-join') : $('inp-name')).focus();
+    $('btn-join').focus();
+    // Whether the link belongs to the shared service or to the friend's own computer
+    await service;
+    if (screen === 'friends') await friends.join(link);
     return;
   }
 

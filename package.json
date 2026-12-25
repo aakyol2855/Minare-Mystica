@@ -1,6 +1,6 @@
 {
   "name": "arcane-towers",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Physics-based wizard tower building game inspired by Tricky Towers — optimized for Linux & Web",
   "type": "module",
   "license": "MIT",
@@ -10,7 +10,7 @@
     "preview": "vite preview --port 4173",
     "pvp": "node server/pvp-server.mjs",
     "online": "node online/server.mjs",
-    "test": "npx tsx tests/physics.test.ts && npx tsx tests/progress.test.ts && npx tsx tests/pvp.test.mjs && node tests/online.test.mjs && node tests/update.test.mjs"
+    "test": "npx tsx tests/physics.test.ts && npx tsx tests/progress.test.ts && npx tsx tests/forfeit.test.ts && npx tsx tests/pvp.test.mjs && node tests/online.test.mjs && node tests/update.test.mjs && node tests/launcher.test.mjs && node tests/invite.test.mjs"
   },
   "dependencies": {
     "planck": "^1.4.2"

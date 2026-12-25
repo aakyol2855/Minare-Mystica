@@ -67,6 +67,18 @@ Built to run at high frame rates on **Debian and all major Linux distributions**
 
 ---
 
+## Playing in the browser
+
+Nothing to install: **https://aakyol2855.github.io/Minare-Mystica/** (Windows, macOS, Linux). You can play alone, with two players on one computer, or join a friend's invite link. Progress is kept in that browser. To host a room, download the game as described below.
+
+## Playing on Windows
+
+1. Install [Node.js](https://nodejs.org) 18 or newer.
+2. Download the game with **Code → Download ZIP** on this page and extract the ZIP into a folder.
+3. Double-click `play-windows.bat`. If Windows shows a warning, choose **More info → Run anyway**.
+
+The game opens in its own Edge window. The black window next to it is the game's server; keep it open while you play. If Windows Firewall asks when you host a room, allow private networks.
+
 ## Playing on Linux
 
 The compiled `dist/` directory is included in the repository, so there is nothing to build. With **Node.js 18+** every feature works. With only `python3` you can play alone and join a friend's invite link, but you cannot host a room.
@@ -107,13 +119,15 @@ To keep a server running for others without opening the game window, use `./star
 
 ## Progress and updates
 
-- Unlocked puzzle islands, best scores, statistics and achievements are kept in browser storage. The Linux version also writes them to `~/.local/share/arcane-towers/progress.json`.
+- Unlocked puzzle islands, best scores, statistics and achievements are kept in browser storage. The downloaded game also writes them to a file: `~/.local/share/arcane-towers/progress.json` on Linux, `%APPDATA%\arcane-towers\progress.json` on Windows.
 - With an account, progress from all your devices is merged.
-- When the Linux version starts, it checks the repository and asks before updating. A `git clone` updates itself; a downloaded ZIP opens the download page. Copies with their own commits or edited files are never overwritten. Without Node.js there is no update check.
+- When the downloaded game starts, it checks the repository and asks before updating. A `git clone` updates itself; a downloaded ZIP opens the download page. Copies with their own commits or edited files are never overwritten. Without Node.js there is no update check.
 
 ---
 
 ## 🌐 Deploying to Your Website or GitHub Pages
+
+This repository publishes `dist/` to GitHub Pages on every push to `main` (`.github/workflows/pages.yml`). Choose **Settings → Pages → Source: GitHub Actions** once to turn it on.
 
 The production build (`dist/`) is completely self-contained and uses relative `./` paths.
 

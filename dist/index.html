@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Arcane Towers</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <script type="module" crossorigin src="./bundle/index-DuBSJoG3.js"></script>
-    <link rel="stylesheet" crossorigin href="./bundle/index-CEQLhyoy.css">
+    <script type="module" crossorigin src="./bundle/index-_fm-lFhX.js"></script>
+    <link rel="stylesheet" crossorigin href="./bundle/index-w7y7WJQ7.css">
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
@@ -166,6 +166,20 @@
         <div class="dialog-row">
           <button class="btn primary" type="submit">Katıl</button>
           <button id="btn-password-cancel" class="btn" type="button">Vazgeç</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="join-dialog" class="panel dialog wide">
+      <h2>Odaya katıl</h2>
+      <p id="join-text"></p>
+      <form id="identity-form" class="account-form">
+        <label id="join-name-field" class="field"><span>Adın</span><input id="join-name" type="text" maxlength="18" autocomplete="off" spellcheck="false" /></label>
+        <div class="field"><span>Büyücünü seç</span><div id="join-wizards" class="wizards"></div></div>
+        <p id="join-error" class="status error" role="alert"></p>
+        <div class="dialog-row">
+          <button id="btn-join-room" class="btn primary" type="submit">Katıl</button>
+          <button id="btn-join-cancel" class="btn" type="button">Vazgeç</button>
         </div>
       </form>
     </dialog>

@@ -103,6 +103,37 @@ export class PvpClient {
       : target.connect(this.conn, hello);
   }
 
+  /**
+   * Which wizards are taken in a room we have not entered. Uses a short connection of its own, so
+   * a player can take their time choosing. `error` is a service code such as "full" or "password".
+   */
+  async peek(target: Online | string, code: string, password = ''): Promise<{ taken: WizardCharacterId[]; error?: string }> {
+    const conn = new RoomConnection();
+    try {
+      if (typeof target === 'string') await conn.open(target, { game: GAME_ID });
+      else await target.connect(conn, {});
+      return await new Promise((done) => {
+        // A friend's older copy of the game does not know the question
+        const timer = setTimeout(() => done({ taken: [] }), 2000);
+        const answer = (result: { taken: WizardCharacterId[]; error?: string }) => {
+          clearTimeout(timer);
+          done(result);
+        };
+        conn.onPeek = (room) => {
+          const used = room.members.map((m) => (m.meta as { wizard?: WizardCharacterId } | null)?.wizard);
+          answer({ taken: WIZARDS.filter((w) => used.includes(w)) });
+        };
+        conn.onError = (error) => answer({ taken: [], error });
+        conn.onClose = () => answer({ taken: [], error: 'offline' });
+        conn.peek(code, password || undefined);
+      });
+    } catch {
+      return { taken: [], error: 'offline' };
+    } finally {
+      conn.close();
+    }
+  }
+
   disconnect(): void {
     this.conn.close();
     this.currentRoom = null;

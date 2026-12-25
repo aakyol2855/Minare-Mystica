@@ -10,7 +10,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { RoomHub } from '../online/rooms.mjs';
-import { LanDiscovery, lanInterfaces } from './lan.mjs';
+import { LanDiscovery, lanInterfaces, onLan } from './lan.mjs';
 import { ProgressFile } from './progress.mjs';
 import { Tunnel } from './tunnel.mjs';
 import { Updater } from './update.mjs';
@@ -19,7 +19,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const GAME_DIR = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(GAME_DIR, 'dist');
 const GAME_ID = 'arcane-towers';
-/** Exit code that asks play-linux.sh to start the (just updated) server again */
+/** Exit code that asks the launcher to start the (just updated) server again */
 const RESTART_CODE = 75;
 const FIRST_PORT = Number(process.env.PORT || 8787);
 /**
@@ -50,24 +50,21 @@ const hub = new RoomHub({ maxRooms: 50, maxPeers: 200 });
 const updater = new Updater(GAME_DIR);
 const progress = new ProgressFile();
 
-const discovery = new LanDiscovery(
-  () => ({
-    port,
-    rooms: hub
-      .list(GAME_ID)
-      .filter((r) => !r.playing && r.players < r.max)
-      .map((r) => ({
-        code: r.code,
-        title: r.title,
-        host: r.host,
-        players: r.players,
-        locked: r.locked,
-        mode: r.settings?.mode,
-        difficulty: r.settings?.difficulty,
-      })),
-  }),
-  INSTANCE_ID
-);
+/** Rooms on this server that can be joined right now. */
+const openRooms = () =>
+  hub
+    .list(GAME_ID)
+    .filter((r) => !r.playing && r.players < r.max)
+    .map((r) => ({
+      code: r.code,
+      title: r.title,
+      host: r.host,
+      players: r.players,
+      locked: r.locked,
+      mode: r.settings?.mode,
+      difficulty: r.settings?.difficulty,
+    }));
+const discovery = new LanDiscovery(() => ({ port, rooms: openRooms() }), INSTANCE_ID);
 const tunnel = new Tunnel(() => port);
 const lanServers = new Map();
 
@@ -108,11 +105,12 @@ function isHostWindow(req) {
   return (
     (from === '127.0.0.1' || from === '::1' || from === '::ffff:127.0.0.1') &&
     ['127.0.0.1', 'localhost', '[::1]'].includes(hostname) &&
-    !req.headers['x-forwarded-for'] &&
-    !req.headers['cf-connecting-ip'] &&
-    !req.headers.forwarded
+    !isProxied(req)
   );
 }
+
+const isProxied = (req) =>
+  Boolean(req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip'] || req.headers.forwarded);
 
 function hostStatus() {
   return {
@@ -152,11 +150,14 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/info') {
     return reply(200, local ? hostStatus() : { app: 'arcane-towers', canHost: false });
   }
-  if (!local) return reply(403, { error: 'forbidden' });
-  if (pathname === '/api/nearby') {
+  if (pathname === '/api/nearby' && (local || (onLan(req.socket.remoteAddress) && !isProxied(req)))) {
+    // Our own announcements are ignored, so this server's rooms are added at the address the browser used
+    const own = openRooms().map((r) => ({ ...r, address: req.headers.host }));
+    if (!local) return reply(200, { rooms: own });
     discovery.start();
-    return reply(200, { rooms: discovery.list() });
+    return reply(200, { rooms: [...own, ...discovery.list()] });
   }
+  if (!local) return reply(403, { error: 'forbidden' });
   // The custom header forces a CORS preflight, so other websites cannot reach what follows.
   if (req.headers['x-arcane'] !== '1') return reply(405, { error: 'method' });
   if (pathname === '/api/update' && req.method === 'GET') return reply(200, await updater.check());
@@ -267,4 +268,6 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
     process.exit(0);
   });
 }
+// Windows cannot send those signals; there the launcher holds an ipc channel open while the game runs
+process.on('disconnect', () => process.exit(0));
 process.on('exit', () => tunnel.stop());

@@ -57,6 +57,7 @@ export class RoomConnection {
   readonly connected: boolean;
   readonly isHost: boolean;
   onRoom: ((room: Room) => void) | null;
+  onPeek: ((room: Room) => void) | null;
   onEvent: ((data: any, from: string) => void) | null;
   onMessage: ((data: any, from: string) => void) | null;
   onLive: ((text: string, from: string) => void) | null;
@@ -70,6 +71,7 @@ export class RoomConnection {
   close(): void;
   create(options: RoomOptions): void;
   join(code: string, password?: string): void;
+  peek(code: string, password?: string): void;
   leave(): void;
   setMe(patch: { name?: string; ready?: boolean; meta?: unknown }): void;
   setRoom(patch: Omit<RoomOptions, 'max'> & { playing?: boolean; state?: unknown }): void;

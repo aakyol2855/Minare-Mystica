@@ -31,6 +31,10 @@ const WHERE = [
 ];
 
 /** Everything between "Arkadaşınla oyna" and the start of an online match. */
+/** Opened from a website rather than from the copy on this computer */
+const ON_WEB = !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+const DOWNLOAD_PAGE = 'https://github.com/aakyol2855/Minare-Mystica#readme';
+
 export class FriendsUi {
   private info: HostInfo | null = null;
   private service: Service | null = null;
@@ -38,13 +42,20 @@ export class FriendsUi {
   /** The password we used, so the host can pass it on to friends */
   private password = '';
   private publicRoom = true;
-  private pending: { place: Place; code: string; title: string } | null = null;
+  /** We created the current room, rather than joining one from another window on this computer */
+  private created = false;
+  private pending: { place: Place; code: string; title: string; password: string } | null = null;
+  /** The choice in the join dialog; saved only when the player goes ahead */
+  private wizard: WizardCharacterId = 'azure';
+  private taken: WizardCharacterId[] = [];
+  private peekTimer = 0;
   private listTimer = 0;
   private infoTimer = 0;
   private listing = false;
   private busy = false;
   private pingMs = 0;
   private passwordDialog = $<HTMLDialogElement>('password-dialog');
+  private joinDialog = $<HTMLDialogElement>('join-dialog');
   readonly wins = new Map<string, number>();
 
   constructor(
@@ -75,11 +86,20 @@ export class FriendsUi {
     });
     $('btn-refresh').addEventListener('click', () => void this.refreshRooms(true));
     $('btn-ready').addEventListener('click', () => this.pressReady());
-    $('btn-password-cancel').addEventListener('click', () => this.passwordDialog.close());
+    $('btn-password-cancel').addEventListener('click', () => {
+      this.pending = null;
+      this.passwordDialog.close();
+    });
     $('password-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const p = this.pending;
       if (p) void this.enter(p.place, p.code, p.title, $<HTMLInputElement>('inp-room-password').value);
+    });
+    $('btn-join-cancel').addEventListener('click', () => this.joinDialog.close());
+    this.joinDialog.addEventListener('close', () => clearInterval(this.peekTimer));
+    $('identity-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      void this.confirmIdentity();
     });
   }
 
@@ -106,7 +126,12 @@ export class FriendsUi {
 
   leaveLobby(): void {
     this.stopTimers();
+    this.closeDialogs();
+  }
+
+  private closeDialogs(): void {
     if (this.passwordDialog.open) this.passwordDialog.close();
+    if (this.joinDialog.open) this.joinDialog.close();
   }
 
   private stopTimers(): void {
@@ -144,7 +169,16 @@ export class FriendsUi {
       ? 'Odan herkesin listesinde görünür. Şifre koyarsan yalnızca şifreyi bilenler girebilir.'
       : canLocal
         ? 'Odan aynı ağdaki arkadaşlarının listesinde görünür. Farklı yerdeki arkadaşın için odada davet bağlantısı oluşturabilirsin.'
-        : 'Oda kurmak için Node.js gerekli (sürüm 18 veya üstü). Kurup oyunu yeniden açabilirsin.';
+        : ON_WEB
+          ? 'Arkadaşının davet bağlantısıyla buradan odasına katılabilirsin. Oda kurmak için oyunu bilgisayarına indirmen gerekiyor. '
+          : 'Oda kurmak için Node.js gerekli (sürüm 18 veya üstü). Kurup oyunu yeniden açabilirsin.';
+    if (ON_WEB && !canLocal && !canOnline) {
+      const link = el('a', '', 'Oyunu indir');
+      link.href = DOWNLOAD_PAGE;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      $('create-text').append(link);
+    }
   }
 
   private async refreshRooms(byHand = false): Promise<void> {
@@ -154,7 +188,7 @@ export class FriendsUi {
     if (byHand) button.classList.add('busy');
     const started = performance.now();
     const [near, online] = await Promise.all([
-      this.info?.canHost ? hostApi.nearby() : [],
+      this.info ? hostApi.nearby() : [],
       this.service ? this.service.online.rooms().catch(() => null) : [],
     ]);
     this.listing = false;
@@ -200,7 +234,13 @@ export class FriendsUi {
       items.unshift(el('p', 'muted', 'Oda sunucusuna şu an ulaşılamıyor. Aynı ağdaki odalar yine de burada görünür.'));
     } else if (rows.length === 0) {
       items.push(
-        el('p', 'muted', this.service ? 'Şu an açık oda yok. İlk odayı sen kurabilirsin.' : 'Aynı ağda bir arkadaşın oda kurunca burada görünür.')
+        el('p', 'muted', 
+          this.service
+            ? 'Şu an açık oda yok. İlk odayı sen kurabilirsin.'
+            : this.info || !ON_WEB
+              ? 'Aynı ağda bir arkadaşın oda kurunca burada görünür.'
+              : 'Web sayfası aynı ağdaki odaları göremez. Arkadaşının gönderdiği davet bağlantısını yapıştır.'
+        )
       );
     }
     box.replaceChildren(...items);
@@ -235,27 +275,36 @@ export class FriendsUi {
     this.setStatus('Bağlanılıyor…');
     try {
       await this.client.connect(
-        place.kind === 'online' ? this.service!.online : socketUrl(place.origin),
+        this.target(place),
         this.playerName,
         this.settings.wizard
       );
       this.place = place;
+      this.created = false;
       this.wins.clear();
       this.setStatus('');
       return true;
     } catch {
-      this.setStatus(
-        place.kind === 'local'
-          ? 'Odaya ulaşılamadı. Oda hâlâ açık mı? Farklı ağdaysanız arkadaşından internet daveti iste.'
-          : this.info
-            ? 'Oda sunucusuna ulaşılamıyor. Beklemek istemezsen “Sadece bu ağ” seçeneğiyle oda kurup davet bağlantısı gönderebilirsin.'
-            : 'Oda sunucusuna ulaşılamıyor. Biraz sonra tekrar dene.',
-        true
-      );
+      this.unreachable(place);
       return false;
     } finally {
       this.busy = false;
     }
+  }
+
+  private target(place: Place) {
+    return place.kind === 'online' ? this.service!.online : socketUrl(place.origin);
+  }
+
+  private unreachable(place: Place): void {
+    this.setStatus(
+      place.kind === 'local'
+        ? 'Odaya ulaşılamadı. Oda hâlâ açık mı? Farklı ağdaysanız arkadaşından internet daveti iste.'
+        : this.info
+          ? 'Oda sunucusuna ulaşılamıyor. Beklemek istemezsen “Sadece bu ağ” seçeneğiyle oda kurup davet bağlantısı gönderebilirsin.'
+          : 'Oda sunucusuna ulaşılamıyor. Biraz sonra tekrar dene.',
+      true
+    );
   }
 
   private async create(): Promise<void> {
@@ -269,10 +318,12 @@ export class FriendsUi {
     }
     if (!(await this.connect(place))) return;
     this.password = password;
+    this.created = true;
     this.client.createRoom(this.settings.roomTitle || this.defaultTitle, password, this.roomSettings());
   }
 
-  private async join(input: string): Promise<void> {
+  /** Joins with a room code or a full invite link. */
+  async join(input: string): Promise<void> {
     const target = parseInvite(input);
     if (!target) {
       this.setStatus('4 haneli oda kodunu veya davet bağlantısının tamamını yaz.', true);
@@ -297,23 +348,101 @@ export class FriendsUi {
     );
   }
 
+  /** Checks the room, then lets the player choose who they are; confirmIdentity() does the joining. */
   private async enter(place: Place, code: string, title = '', password = '', locked = false): Promise<void> {
     if (place.kind === 'local' && location.protocol === 'https:' && place.origin.startsWith('http:')) {
       // Browsers block ws:// from an https page, so open the friend's copy of the game instead
       location.href = inviteLink(place.origin, code);
       return;
     }
-    this.pending = { place, code, title };
+    if (this.busy) return;
+    const pending = { place, code, title, password };
+    this.pending = pending;
     if (locked && !password) {
       this.askPassword();
       return;
     }
-    if (!(await this.connect(place))) {
-      this.passwordDialog.close();
+    this.busy = true;
+    this.setStatus('Odaya bakılıyor…');
+    const { taken, error } = await this.client.peek(this.target(place), code, password);
+    this.busy = false;
+    // The player went back to the menu, or cancelled, while we were asking
+    if (!this.listTimer || this.pending !== pending) return;
+    this.setStatus('');
+    if (error === 'offline') {
+      this.closeDialogs();
+      this.unreachable(place);
+    } else if (error) {
+      this.handleError(error);
+    } else {
+      this.closeDialogs();
+      this.askIdentity(taken);
+    }
+  }
+
+  private askIdentity(taken: WizardCharacterId[]): void {
+    const known = this.settings.name || this.service?.online.user?.name || '';
+    const name = $<HTMLInputElement>('join-name');
+    name.value = known;
+    $('join-name-field').hidden = known !== '';
+    const room = this.pending?.title || `Oda ${this.pending?.code ?? ''}`;
+    $('join-text').textContent = known ? `${room}. ${known} olarak katılıyorsun.` : room;
+    $('join-error').textContent = '';
+    this.wizard = this.settings.wizard;
+    this.showTaken(taken);
+    this.joinDialog.showModal();
+    (known ? $('btn-join-room') : name).focus();
+
+    const pending = this.pending;
+    clearInterval(this.peekTimer);
+    this.peekTimer = window.setInterval(async () => {
+      if (document.hidden || !pending) return;
+      const now = await this.client.peek(this.target(pending.place), pending.code, pending.password);
+      if (this.joinDialog.open && this.pending === pending && !now.error) this.showTaken(now.taken);
+    }, 3000);
+  }
+
+  /** Redraws the wizards; a choice that somebody else has taken moves to a free one. */
+  private showTaken(taken: WizardCharacterId[]): void {
+    this.taken = taken;
+    if (taken.includes(this.wizard)) {
+      const all = Object.keys(WIZARD_THEMES) as WizardCharacterId[];
+      this.wizard = all.find((w) => !taken.includes(w)) ?? this.wizard;
+    }
+    const box = $('join-wizards');
+    const focused = box.contains(document.activeElement);
+    wizardPicker(
+      box,
+      this.sprites,
+      this.wizard,
+      (id) => {
+        this.wizard = id;
+        this.showTaken(this.taken);
+      },
+      taken
+    );
+    if (focused) box.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+  }
+
+  private async confirmIdentity(): Promise<void> {
+    const p = this.pending;
+    const name = $<HTMLInputElement>('join-name').value.trim();
+    if (!p) return;
+    if (!name) {
+      $('join-error').textContent = 'Önce adını yaz.';
+      $('join-name').focus();
       return;
     }
-    this.password = password;
-    this.client.joinRoom(code, password);
+    this.settings.name = name;
+    this.settings.wizard = this.wizard;
+    this.settings.save();
+    $<HTMLInputElement>('inp-name').value = name;
+    this.renderWizards();
+    this.updateTitleHint();
+    this.joinDialog.close();
+    if (!(await this.connect(p.place))) return;
+    this.password = p.password;
+    this.client.joinRoom(p.code, p.password);
   }
 
   private askPassword(error = ''): void {
@@ -336,7 +465,7 @@ export class FriendsUi {
       this.askPassword(code === 'wrong_password' ? errorText(code) : '');
       return;
     }
-    this.passwordDialog.close();
+    this.closeDialogs();
     this.setStatus(errorText(code), true);
     void this.refreshRooms();
   }
@@ -344,7 +473,7 @@ export class FriendsUi {
   // ---------------------------------------------------------------- Room
 
   handleRoom(room: RoomStatePayload): void {
-    if (this.passwordDialog.open) this.passwordDialog.close();
+    this.closeDialogs();
     this.pending = null;
     if (!this.isInMatch()) this.go('room');
     this.renderRoom(room);
@@ -370,7 +499,7 @@ export class FriendsUi {
   async leaveRoom(): Promise<void> {
     this.stopTimers();
     this.client.disconnect();
-    const hosted = this.hosting;
+    const hosted = this.hosting && this.created;
     this.place = null;
     this.password = '';
     if (hosted) await hostApi.close();

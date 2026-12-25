@@ -7,7 +7,10 @@ const PROFILE = /^[A-Za-z0-9-]{1,64}$/;
 
 export class ProgressFile {
   constructor(file) {
-    const data = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+    const data =
+      process.env.XDG_DATA_HOME ||
+      (process.platform === 'win32' && process.env.APPDATA) ||
+      path.join(os.homedir(), '.local', 'share');
     this.file = file ?? path.join(data, 'arcane-towers', 'progress.json');
   }
 
